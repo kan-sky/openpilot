@@ -1,7 +1,7 @@
 import colorsys
 import numpy as np
 import raylib_nb as rl
-from openpilot.cereal import messaging
+from openpilot.cereal import messaging, log
 from opendbc.car.structs import car
 from dataclasses import dataclass, field
 from openpilot.common.params import Params
@@ -57,6 +57,12 @@ class ModelRenderer(Widget):
     self._car_space_transform = np.zeros((3, 3), dtype=np.float32)
     self._transform_dirty = True
     self._clip_region = None
+
+    # Kans: 좌/우 BSD 차단벽 폴리곤 (화면 좌표)
+    self._carrot_lane_barrier_vertices = [
+      np.empty((0, 2), dtype=np.float32),
+      np.empty((0, 2), dtype=np.float32),
+    ]
 
     self._path_gradient = Gradient(
       start=(0.0, 1.0),  # Bottom of path
@@ -123,6 +129,154 @@ class ModelRenderer(Widget):
 
     if render_lead_indicator and radar_state:
       self._draw_lead_indicator()
+
+    self._draw_blind_spot_carrot(sm)
+
+  # Kans: BSD 감지 시 좌/우 차선에 노란 차단벽, 차선변경 대기 중 옆 차선 레이더 차량이 가까우면 초록 차단벽
+  def _update_blind_spot_barriers_carrot(self, sm):
+    if not sm.valid['modelV2']:
+      self._carrot_lane_barrier_vertices[0] = np.empty((0, 2), dtype=np.float32)
+      self._carrot_lane_barrier_vertices[1] = np.empty((0, 2), dtype=np.float32)
+      return
+
+    model = sm['modelV2']
+    if len(model.position.x) == 0:
+      self._carrot_lane_barrier_vertices[0] = np.empty((0, 2), dtype=np.float32)
+      self._carrot_lane_barrier_vertices[1] = np.empty((0, 2), dtype=np.float32)
+      return
+
+    model_position = np.array([model.position.x, model.position.y, model.position.z], dtype=np.float32).T
+    max_idx_barrier = self._get_path_length_idx(model_position[:, 0], 40.0)
+
+    def build_barrier(y_shift: float) -> np.ndarray:
+      left_points = []
+      right_points = []
+
+      for i in range(0, max_idx_barrier + 1):
+        if model_position[i, 0] < 0:
+          continue
+
+        left = self._map_to_screen(
+          model_position[i, 0],
+          model_position[i, 1] + y_shift,
+          model_position[i, 2] + (1.2 - 0.05),
+        )
+        right = self._map_to_screen(
+          model_position[i, 0],
+          model_position[i, 1] + y_shift,
+          model_position[i, 2] + (1.2 - 0.6),
+        )
+
+        if left is not None and right is not None:
+          if len(left_points) > 0 and left[1] > left_points[-1][1]:
+            continue
+          left_points.append(left)
+          right_points.insert(0, right)
+
+      if len(left_points) == 0:
+        return np.empty((0, 2), dtype=np.float32)
+      return np.array(left_points + right_points, dtype=np.float32)
+
+    self._carrot_lane_barrier_vertices[0] = build_barrier(-1.7)
+    self._carrot_lane_barrier_vertices[1] = build_barrier(1.7)
+
+  @staticmethod
+  def _order_polygon_points_carrot(pts: np.ndarray) -> np.ndarray:
+    if pts.shape[0] < 3:
+      return pts
+
+    center = np.mean(pts, axis=0)
+    angles = np.arctan2(pts[:, 1] - center[1], pts[:, 0] - center[0])
+    order = np.argsort(angles)
+    return pts[order]
+
+  def _draw_polygon_from_xy_carrot(self, xs, ys, fill_color: rl.Color):
+    pts = np.array(list(zip(xs, ys)), dtype=np.float32)
+
+    if pts.shape[0] >= 2:
+      keep = [0]
+      for i in range(1, pts.shape[0]):
+        if abs(float(pts[i][0] - pts[keep[-1]][0])) > 1e-3 or abs(float(pts[i][1] - pts[keep[-1]][1])) > 1e-3:
+          keep.append(i)
+      pts = pts[keep]
+
+    if pts.shape[0] >= 3:
+      if abs(float(pts[0][0] - pts[-1][0])) < 1e-3 and abs(float(pts[0][1] - pts[-1][1])) < 1e-3:
+        pts = pts[:-1]
+
+    if pts.shape[0] < 3:
+      return
+
+    draw_polygon(self._rect, pts, fill_color)
+
+    # 차단벽 칸마다 흰 테두리
+    for i in range(pts.shape[0]):
+      p0 = pts[i]
+      p1 = pts[(i + 1) % pts.shape[0]]
+      rl.draw_line_ex(rl.Vector2(float(p0[0]), float(p0[1])), rl.Vector2(float(p1[0]), float(p1[1])),
+                      2.0, rl.Color(255, 255, 255, 255))
+
+  def _draw_blind_spot_segments_carrot(self, points: np.ndarray, color: rl.Color):
+    if points.size == 0:
+      return
+
+    count = points.shape[0]
+    half = count // 2
+    if half < 3:
+      return
+
+    for i in range(0, half - 2, 2):
+      p0 = points[i + 0]
+      p1 = points[i + 1]
+      p2 = points[count - i - 3]
+      p3 = points[count - i - 2]
+
+      quad = np.array([p0, p1, p2, p3], dtype=np.float32)
+      quad = self._order_polygon_points_carrot(quad)
+
+      xs = [float(p[0]) for p in quad]
+      ys = [float(p[1]) for p in quad]
+
+      self._draw_polygon_from_xy_carrot(xs, ys, color)
+
+  def _draw_blind_spot_carrot(self, sm):
+    if not sm.valid['modelV2'] or not sm.valid['carState'] or not sm.valid['radarState']:
+      return
+
+    warn_color = rl.Color(255, 215, 0, 150)
+    assist_color = rl.Color(0, 204, 0, 150)
+
+    car_state = sm['carState']
+    radar_state = sm['radarState']
+    meta = sm['modelV2'].meta
+
+    left_blindspot = bool(car_state.leftBlindspot)
+    right_blindspot = bool(car_state.rightBlindspot)
+
+    lead_left = radar_state.leadLeft
+    lead_right = radar_state.leadRight
+
+    lane_change_state = meta.laneChangeState
+    lane_change_direction = str(meta.laneChangeDirection).lower()
+    right_lane_change = (lane_change_state == log.LaneChangeState.preLaneChange) and ("right" in lane_change_direction)
+    left_lane_change = (lane_change_state == log.LaneChangeState.preLaneChange) and ("left" in lane_change_direction)
+
+    left_assist = lead_left.present and float(lead_left.dRel) < float(car_state.vEgo) * 3.0 and left_lane_change
+    right_assist = lead_right.present and float(lead_right.dRel) < float(car_state.vEgo) * 3.0 and right_lane_change
+    # UI 부하를 줄이려고 차단벽을 그릴 때만 좌표를 계산한다
+    if not (left_blindspot or right_blindspot or left_assist or right_assist):
+      return
+    self._update_blind_spot_barriers_carrot(sm)
+
+    if left_blindspot:
+      self._draw_blind_spot_segments_carrot(self._carrot_lane_barrier_vertices[0], warn_color)
+    elif left_assist:
+      self._draw_blind_spot_segments_carrot(self._carrot_lane_barrier_vertices[0], assist_color)
+
+    if right_blindspot:
+      self._draw_blind_spot_segments_carrot(self._carrot_lane_barrier_vertices[1], warn_color)
+    elif right_assist:
+      self._draw_blind_spot_segments_carrot(self._carrot_lane_barrier_vertices[1], assist_color)
 
   def _update_raw_points(self, model):
     """Update raw 3D points from model data"""

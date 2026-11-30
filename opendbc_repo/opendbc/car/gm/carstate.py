@@ -4,7 +4,7 @@ from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
-from opendbc.car.gm.values import DBC, AccState, CruiseButtons, STEER_THRESHOLD, SDGM_CAR, ALT_ACCS, GMFlags, EV_CAR
+from opendbc.car.gm.values import DBC, CanBus, AccState, CruiseButtons, STEER_THRESHOLD, SDGM_CAR, ALT_ACCS, GMFlags, EV_CAR
 
 ButtonType = structs.CarState.ButtonEvent.Type
 TransmissionType = structs.CarParams.TransmissionType
@@ -17,6 +17,10 @@ KPA_TO_PSI = 0.1450377
 
 BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.DECEL_SET: ButtonType.decelCruise,
                 CruiseButtons.MAIN: ButtonType.mainCruise, CruiseButtons.CANCEL: ButtonType.cancel}
+
+
+BSM_BRIDGE_DBC = 'gm_global_a_lowspeed'
+BSM_BRIDGE_TIMEOUT_FRAMES = 50  # 100 Hz 기준 0.5초
 
 
 class CarState(CarStateBase):
@@ -47,6 +51,9 @@ class CarState(CarStateBase):
     self._acc_faulted_last = False
     # ECM이 SET 요청을 받아들였는지 (0x1C4 byte1 bit4). 오토크루즈 진입 후 0.5초 안에 안 켜지면 ECM이 FAULTED로 전환
     self.cruise_set_accepted = False
+
+    # Kans: 외부 GMLAN 브리지가 bus 1로 10 Hz 재전송하는 사이드미러 BSM. 마지막 수신 후 지난 프레임 수
+    self.bsm_bridge_age = BSM_BRIDGE_TIMEOUT_FRAMES
 
   def update_button_enable(self, buttonEvents: list[structs.CarState.ButtonEvent]):
     if not self.CP.pcmCruise:
@@ -194,6 +201,17 @@ class CarState(CarStateBase):
     if self.CP.flags & GMFlags.HAS_BSM:
       ret.leftBlindspot = pt_cp.vl["BCMBlindSpotMonitor"]["LeftBSM"] == 1
       ret.rightBlindspot = pt_cp.vl["BCMBlindSpotMonitor"]["RightBSM"] == 1
+    else:
+      # Kans: Volt는 BSM이 저속 GMLAN(OBD 1번)에만 있어서 외부 브리지가 LeftRadar/RightRadar를
+      # bus 1로 10 Hz 재전송한다. 0.5초 넘게 끊기면(브리지 없음/고장) BSM 없음으로 본다
+      bsm_cp = can_parsers[Bus.radar]
+      if len(bsm_cp.vl_all["LeftRadar"]["BSM_Indicator_Light"]) or len(bsm_cp.vl_all["RightRadar"]["BSM_Indicator_Light"]):
+        self.bsm_bridge_age = 0
+      else:
+        self.bsm_bridge_age = min(self.bsm_bridge_age + 1, BSM_BRIDGE_TIMEOUT_FRAMES)
+      if self.bsm_bridge_age < BSM_BRIDGE_TIMEOUT_FRAMES:
+        ret.leftBlindspot = bsm_cp.vl["LeftRadar"]["BSM_Indicator_Light"] == 1
+        ret.rightBlindspot = bsm_cp.vl["RightRadar"]["BSM_Indicator_Light"] == 1
 
     # Don't add event if transitioning from INIT, unless it's to an actual button
     button_events = []
@@ -244,4 +262,6 @@ class CarState(CarStateBase):
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 2),
       Bus.loopback: CANParser(DBC[CP.carFingerprint][Bus.pt], loopback_messages, 128),
+      # Kans: 브리지 BSM (bus 1, 확장 ID). 브리지가 없는 차량도 있어서 수신 여부로 CAN 오류를 내지 않는다
+      Bus.radar: CANParser(BSM_BRIDGE_DBC, [("LeftRadar", float('nan')), ("RightRadar", float('nan'))], CanBus.OBSTACLE),
     }
