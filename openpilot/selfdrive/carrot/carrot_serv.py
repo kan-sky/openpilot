@@ -43,6 +43,12 @@ ROTARY_HOLD_TIMEOUT_SEC = 25.0  # 22km/h로 시작거리 전체를 지나는 시
 HIGHWAY_CONTEXT_DIST = 1000.0  # m
 # 앞 분기점과 다음 우측 분기점 사이가 이 거리 이상이면 110 m, 미만이면 80 m 앞에서 차선변경 시작
 HIGHWAY_EXIT_FORK_GAP = 150.0  # m
+# Kans: 일반도로(램프)를 이 거리 이상 달린 뒤 고속도로로 바뀌면 진입 램프 합류로 본다
+MERGE_RAMP_MIN_DIST = 150.0  # m
+# 고속도로로 바뀐 지점부터 이 거리 동안 "merge left"를 보낸다
+MERGE_LEFT_WINDOW_DIST = 400.0  # m
+# 이 거리 안에 내비 안내 지점이 있으면 합류하지 않는다 (곧 다시 진출하는 경우 등)
+MERGE_NAV_CLEAR_DIST = 1000.0  # m
 
 nav_type_mapping = {
   12: ("turn", "left", 1),
@@ -161,6 +167,9 @@ class CarrotServ:
     # Kans: 고속도로/고속화도로(내비 기준)를 벗어난 뒤 주행거리 - 진출 램프의 연속 분기 판정용
     self.dist_since_highway = 1e9
     self.highway_track_time = 0.0
+    # Kans: 진입 램프 본선 합류 구간의 남은 거리, 고속도로가 아닌 길을 연속으로 달린 거리 (시동 직후는 0)
+    self.merge_left_remain = 0.0
+    self.non_highway_dist = 0.0
 
     self.nPosSpeed = 0.0
     self.nPosAngle = 0.0
@@ -1590,9 +1599,19 @@ class CarrotServ:
     dt = min(max(now - self.highway_track_time, 0.0), 1.0) if self.highway_track_time > 0 else 0.0
     self.highway_track_time = now
     if self.roadcate in [0, 1] or self.nRoadLimitSpeed >= 70:
+      # Kans: 내비는 본선 합류를 안내하지 않으므로, 일반도로(램프)에서 고속도로로 바뀌는 순간을 합류 구간 시작으로 본다.
+      # 실제로 램프 차선에 있는지와 왼쪽이 비었는지(BSM/레이더)는 desire_helper가 판단한다.
+      if self.non_highway_dist >= MERGE_RAMP_MIN_DIST:
+        self.merge_left_remain = MERGE_LEFT_WINDOW_DIST
+        cloudlog.warning(f"[carrot merge] highway entered: roadcate={self.roadcate} nRoadLimitSpeed={self.nRoadLimitSpeed:.0f} "
+                         f"nonHighwayDist={self.non_highway_dist:.0f} xTurnInfo={self.xTurnInfo} xDistToTurn={self.xDistToTurn}")
       self.dist_since_highway = 0.0
+      self.non_highway_dist = 0.0
     else:
       self.dist_since_highway += v_ego * dt
+      self.non_highway_dist += v_ego * dt
+      self.merge_left_remain = 0.0
+    self.merge_left_remain = max(0.0, self.merge_left_remain - v_ego * dt)
     atc_desired, atc_type, self.atcSpeed, self.atcDist = self.update_auto_turn(v_ego * 3.6, sm, self.xTurnInfo, self.xDistToTurn, True)
     # Kans: 분기후 이어지는 차선변경안내(atc_type_next) 추가
     atc_desired_next, atc_type_next, _, _ = self.update_auto_turn(v_ego * 3.6, sm, self.xTurnInfoNext, self.xDistToTurnNext, False)
@@ -1628,6 +1647,10 @@ class CarrotServ:
 
     if self.autoTurnControl not in [1,2]:    # auto turn control
       self.atcType = "none"
+    elif self.merge_left_remain > 0:
+      nav_near = self.xTurnInfo >= 0 and 0 < self.xDistToTurn < MERGE_NAV_CLEAR_DIST
+      if not nav_near and (self.atcType == "none" or self.atcType.endswith(" prepare")):
+        self.atcType = "merge left"
 
 
     rear_camera_holding = rear_camera_speed < 250 and rear_camera_speed <= sdi_speed

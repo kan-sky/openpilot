@@ -35,7 +35,7 @@ def classify_maneuver_type(blinker_state: int,
     # Kans: 고속에서 들어온 회전 지시(고속도로 분기 등)로 회전 desire가 걸려 차선을 넘어가지 않게 저속에서만 가점
     if carstate.vEgo < ATC_TURN_MAX_SPEED:
       score_turn += 2
-  elif atc_type in ("fork left", "fork right", "atc left", "atc right"):
+  elif atc_type in ("fork left", "fork right", "atc left", "atc right", "merge left"):
     score_turn -= 2
 
   edge_far = side.dist_to_edge_far > 4.0

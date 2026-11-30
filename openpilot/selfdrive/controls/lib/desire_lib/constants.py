@@ -30,6 +30,8 @@ LAST_LANE_HOLD_SEC = 3.0
 # Kans: 내비 좌/우회전 지시라도 이 속도 이상이면 교차로 회전이 아니라(고속도로 분기 등) 회전 desire를 주지 않고,
 # 자동 차선변경도 하지 않는다 (운전자 토크로만 시작)
 ATC_TURN_MAX_SPEED = 40 * CV.KPH_TO_MS
+# Kans: 진입 램프 본선 합류 - 램프 왼쪽 벽(차선 없이 도로 끝이 가까움)을 마지막으로 본 뒤 이 시간 안에만 자동 합류
+MERGE_RAMP_MEMORY_SEC = 10.0
 
 BLINKER_NONE = 0
 BLINKER_LEFT = 1
