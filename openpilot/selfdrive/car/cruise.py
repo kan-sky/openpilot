@@ -22,6 +22,10 @@ IMPERIAL_INCREMENT = round(CV.MPH_TO_KPH, 1)  # round here to avoid rounding err
 ButtonEvent = car.CarState.ButtonEvent
 ButtonType = car.CarState.ButtonEvent.Type
 CRUISE_LONG_PRESS = 50
+# Kans: 진입 램프 본선 합류 구간이 열리면 설정속도를 (도로 제한속도 - 이 값)까지 올린다 (낮추지는 않음)
+MERGE_CRUISE_SPEED_OFFSET = 10
+# Kans: 합류 지시가 이 시간 이상 없으면 다음 합류에서 다시 올릴 수 있게 한다
+MERGE_CRUISE_RESET_SEC = 30.0
 CRUISE_NEAREST_FUNC = {
   ButtonType.accelCruise: math.ceil,
   ButtonType.decelCruise: math.floor,
@@ -119,6 +123,9 @@ class VCruiseHelper:
     self.aTarget = 0.0
     self.nRoadLimitSpeed = 30
     self.desiredSpeed = 250
+    self.atcType = ""
+    self._merge_speed_applied = False
+    self._merge_absent_frames = 0
 
     # activateCruise ON latch
     self._activate_cruise_raw = 0
@@ -239,6 +246,7 @@ class VCruiseHelper:
       carrot_man = sm['carrotMan']
       self.nRoadLimitSpeed = carrot_man.nRoadLimitSpeed
       self.desiredSpeed = carrot_man.desiredSpeed
+      self.atcType = carrot_man.atcType
     if sm.alive['longitudinalPlan']:
       lp = sm['longitudinalPlan']
       self.xState = lp.xState
@@ -274,6 +282,7 @@ class VCruiseHelper:
       self._cruise_ready = False
 
     v_cruise_kph = self._update_cruise_buttons(CS, CC, self.v_cruise_kph)
+    v_cruise_kph = self._update_merge_cruise_speed(CC, v_cruise_kph)
 
     if self._activate_cruise > 0:
       self._cruise_ready = False
@@ -309,6 +318,24 @@ class VCruiseHelper:
 
     self.cruise_state_available_last = CS.cruiseState.available
     self.enabled_last = CC.enabled
+
+  def _update_merge_cruise_speed(self, CC, v_cruise_kph):
+    # Kans: 램프에서 본선으로 합류할 때 램프 설정속도 그대로면 본선 흐름보다 느리게 들어간다.
+    # 합류 구간이 열릴 때 한 번만 올리고, 운전자가 다시 낮추면 같은 합류에서는 건드리지 않는다
+    if self.atcType == "merge left":
+      self._merge_absent_frames = 0
+      if not self._merge_speed_applied and CC.enabled and self.nRoadLimitSpeed > 1:
+        self._merge_speed_applied = True
+        unit = self._cruise_speed_unit_basic
+        target = math.floor((self.nRoadLimitSpeed - MERGE_CRUISE_SPEED_OFFSET) / unit) * unit
+        if target > v_cruise_kph:
+          self._add_log(f"merge cruise speed {v_cruise_kph:.0f} -> {target} (limit {self.nRoadLimitSpeed:.0f})")
+          v_cruise_kph = target
+    else:
+      self._merge_absent_frames += 1
+      if self._merge_absent_frames > int(MERGE_CRUISE_RESET_SEC / DT_CTRL):
+        self._merge_speed_applied = False
+    return v_cruise_kph
 
   def initialize_v_cruise(self, CS, initial_speed: int) -> None:
     # Initial set/resume speed is handled in update_v_cruise/_update_cruise_buttons.
