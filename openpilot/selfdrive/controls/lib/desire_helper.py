@@ -8,7 +8,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   LaneChangeState, LaneChangeDirection, TurnDirection,
   LANE_CHANGE_SPEED_MIN, LANE_CHANGE_TIME_MAX, ATC_TURN_MAX_SPEED, LAST_LANE_HOLD_SEC, LANE_WIDTH_KR,
-  MERGE_RAMP_MEMORY_SEC,
+  MERGE_RAMP_MEMORY_SEC, MERGE_FRONT_GAP_SEC, MERGE_FRONT_GAP_MIN, MERGE_FRONT_YREL_MIN, MERGE_FRONT_YREL_MAX,
   BLINKER_NONE, BLINKER_LEFT, BLINKER_RIGHT,
   DESIRES, TURN_DESIRES
 )
@@ -56,6 +56,8 @@ class DesireHelper:
     self.merge_ramp_frames = 0
     self.merge_left_ready = False
     self.merge_started = False
+    self.merge_front_blocked = False
+    self.merge_front_logged = False
 
     # auto lane change
     self.auto_lane_change_enable = False
@@ -255,6 +257,21 @@ class DesireHelper:
       self.merge_ramp_frames = max(0, self.merge_ramp_frames - 1)
     self.merge_left_ready = self.merge_ramp_frames > 0 and self._is_last_lane(self.right)
 
+    # Kans: 본선 합류 - 목표 차로 앞쪽에 가까운 차가 있으면 멀어질 때까지 시작하지 않는다.
+    # 램프가 굽어 있으면 radard leadLeft(경로 3.5 m 이내)에서 빠지므로 왼쪽 트랙 전체를 본다
+    front_gap = max(MERGE_FRONT_GAP_MIN, v_ego * MERGE_FRONT_GAP_SEC)
+    blocking = [ld for ld in radarState.leadsLeft
+                if MERGE_FRONT_YREL_MIN < ld.yRel < MERGE_FRONT_YREL_MAX and 0.0 < ld.dRel < front_gap]
+    merge_front_blocked = len(blocking) > 0
+    if not merge_front_blocked:
+      self.merge_front_logged = False
+    elif self.atc_type == "merge left" and not self.merge_front_logged:
+      self.merge_front_logged = True
+      ld = min(blocking, key=lambda x: x.dRel)
+      cloudlog.warning(f"[desire atc] merge left waiting for front gap: dRel={ld.dRel:.1f} yRel={ld.yRel:.1f} "
+                       f"vRel={ld.vRel:.1f} gap={front_gap:.1f}")
+    self.merge_front_blocked = merge_front_blocked
+
     # externally readable
     self.lane_change_available_left = self.left.lane_change_available
     self.lane_change_available_right = self.right.lane_change_available
@@ -368,7 +385,9 @@ class DesireHelper:
     auto_lane_change_trigger = False
     if desire_enabled and side is not None and not trailer_maneuver_blocked:
       # carrot_lane_change_count>0이면 강제 허용
-      if self.carrot_lane_change_count > 0 or atc_merge_only:
+      if atc_merge_only:
+        auto_lane_change_trigger = side.lane_change_available and not self.merge_front_blocked
+      elif self.carrot_lane_change_count > 0:
         auto_lane_change_trigger = side.lane_change_available
       else:
         # 기존 조건: edge_available + (trigger or appeared) + not side_object_detected

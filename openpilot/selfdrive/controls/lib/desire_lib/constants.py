@@ -32,6 +32,13 @@ LAST_LANE_HOLD_SEC = 3.0
 ATC_TURN_MAX_SPEED = 40 * CV.KPH_TO_MS
 # Kans: 진입 램프 본선 합류 - 램프 왼쪽 벽(차선 없이 도로 끝이 가까움)을 마지막으로 본 뒤 이 시간 안에만 자동 합류
 MERGE_RAMP_MEMORY_SEC = 10.0
+# Kans: 본선 합류 - 목표 차로 앞쪽 차량과의 간격. BSM은 옆/뒤만 보므로 앞쪽에서 조금씩 멀어지는 차(트럭 등)는
+# 전방 레이더 왼쪽 트랙으로 본다. 앞 거리가 속도 x 이 시간(최소 MERGE_FRONT_GAP_MIN)보다 가까우면 시작하지 않고 기다린다
+MERGE_FRONT_GAP_SEC = 1.5
+MERGE_FRONT_GAP_MIN = 10.0
+# Kans: 본선 합류 - 목표 차로로 보는 왼쪽 트랙의 옆 거리 범위 (램프가 굽어 본선과 떨어져 있어 일반 측면 판단보다 넓게)
+MERGE_FRONT_YREL_MIN = 1.5
+MERGE_FRONT_YREL_MAX = 7.0
 
 BLINKER_NONE = 0
 BLINKER_LEFT = 1
