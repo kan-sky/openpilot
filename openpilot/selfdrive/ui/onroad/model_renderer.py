@@ -146,6 +146,19 @@ class ModelRenderer(Widget):
       return
 
     model_position = np.array([model.position.x, model.position.y, model.position.z], dtype=np.float32).T
+    # Kans: 정지/저속에서는 예측 경로 길이가 거의 0이라 차단벽이 그려지지 않는다.
+    # 경로가 차단벽 길이(40 m)보다 짧으면 차선선의 고정 거리 격자에 경로를 이어 붙여 앞으로 곧게 늘린다
+    lane_x = np.array(model.laneLines[1].x, dtype=np.float32) if len(model.laneLines) > 2 else np.empty(0, dtype=np.float32)
+    if model_position[-1, 0] < 40.0 and lane_x.size > 0:
+      pos_x = model_position[:, 0]
+      if pos_x[-1] > 1.0 and np.all(np.diff(pos_x) > 0):
+        ys = np.interp(lane_x, pos_x, model_position[:, 1])
+      else:
+        ys = np.full_like(lane_x, model_position[0, 1])
+      # 차선선 z는 카메라 높이 기준이라 시작점을 경로 z에 맞춰 기울기만 쓴다
+      lane_z = (np.array(model.laneLines[1].z, dtype=np.float32) + np.array(model.laneLines[2].z, dtype=np.float32)) / 2.0
+      zs = lane_z - lane_z[0] + model_position[0, 2]
+      model_position = np.stack([lane_x, ys, zs], axis=1).astype(np.float32)
     max_idx_barrier = self._get_path_length_idx(model_position[:, 0], 40.0)
 
     def build_barrier(y_shift: float) -> np.ndarray:
