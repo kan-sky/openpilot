@@ -52,6 +52,9 @@ MERGE_NAV_CLEAR_DIST = 1000.0  # m
 # Kans: 고속도로 위 우측 분기(JC)를 지나 램프로 들어가면 램프 제한속도도 고속도로라 일반도로->고속도로 경계가 없다.
 # 분기 안내가 끝난 지점부터 이 거리 동안 "merge left"를 보낸다 (실제 합류 시점은 desire_helper가 램프 벽/좌측 공간으로 판단)
 MERGE_FORK_WINDOW_DIST = 1500.0  # m
+# Kans: 진출 램프로 빠지는 분기도 통과 직후 한두 프레임은 제한속도가 고속도로 값으로 남아 있다.
+# 분기를 지난 뒤 이 거리 동안 계속 고속도로일 때만 합류 구간을 연다
+MERGE_FORK_CONFIRM_DIST = 50.0  # m
 
 nav_type_mapping = {
   12: ("turn", "left", 1),
@@ -174,6 +177,7 @@ class CarrotServ:
     self.merge_left_remain = 0.0
     self.non_highway_dist = 0.0
     self.atcType = "none"
+    self.merge_fork_pending = 0.0
 
     self.nPosSpeed = 0.0
     self.nPosAngle = 0.0
@@ -1636,9 +1640,18 @@ class CarrotServ:
     fork_right_passed = (prev_atc_type.startswith("fork right") and not prev_atc_type.endswith(" prepare")
                          and not self.atcType.startswith("fork right"))
     if on_highway and fork_right_passed:
-      self.merge_left_remain = MERGE_FORK_WINDOW_DIST
-      cloudlog.warning(f"[carrot merge] highway fork right passed: prevAtc={prev_atc_type} atc={self.atcType} roadcate={self.roadcate} "
-                       f"nRoadLimitSpeed={self.nRoadLimitSpeed:.0f} xTurnInfo={self.xTurnInfo} xDistToTurn={self.xDistToTurn}")
+      self.merge_fork_pending = MERGE_FORK_CONFIRM_DIST
+    elif self.merge_fork_pending > 0:
+      if not on_highway:
+        self.merge_fork_pending = 0.0
+        cloudlog.warning(f"[carrot merge] fork right was highway exit: roadcate={self.roadcate} nRoadLimitSpeed={self.nRoadLimitSpeed:.0f}")
+      else:
+        self.merge_fork_pending -= v_ego * dt
+        if self.merge_fork_pending <= 0:
+          self.merge_fork_pending = 0.0
+          self.merge_left_remain = MERGE_FORK_WINDOW_DIST - MERGE_FORK_CONFIRM_DIST
+          cloudlog.warning(f"[carrot merge] highway fork right passed: roadcate={self.roadcate} "
+                           f"nRoadLimitSpeed={self.nRoadLimitSpeed:.0f} xTurnInfo={self.xTurnInfo} xDistToTurn={self.xDistToTurn}")
 
     if self.nSdiType  >= 0: # or self.active_carrot > 0:
       pass
