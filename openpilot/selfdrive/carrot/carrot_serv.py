@@ -49,6 +49,9 @@ MERGE_RAMP_MIN_DIST = 150.0  # m
 MERGE_LEFT_WINDOW_DIST = 400.0  # m
 # 이 거리 안에 내비 안내 지점이 있으면 합류하지 않는다 (곧 다시 진출하는 경우 등)
 MERGE_NAV_CLEAR_DIST = 1000.0  # m
+# Kans: 고속도로 위 우측 분기(JC)를 지나 램프로 들어가면 램프 제한속도도 고속도로라 일반도로->고속도로 경계가 없다.
+# 분기 안내가 끝난 지점부터 이 거리 동안 "merge left"를 보낸다 (실제 합류 시점은 desire_helper가 램프 벽/좌측 공간으로 판단)
+MERGE_FORK_WINDOW_DIST = 1500.0  # m
 
 nav_type_mapping = {
   12: ("turn", "left", 1),
@@ -1612,6 +1615,7 @@ class CarrotServ:
       self.non_highway_dist += v_ego * dt
       self.merge_left_remain = 0.0
     self.merge_left_remain = max(0.0, self.merge_left_remain - v_ego * dt)
+    prev_atc_type = self.atcType
     atc_desired, atc_type, self.atcSpeed, self.atcDist = self.update_auto_turn(v_ego * 3.6, sm, self.xTurnInfo, self.xDistToTurn, True)
     # Kans: 분기후 이어지는 차선변경안내(atc_type_next) 추가
     atc_desired_next, atc_type_next, _, _ = self.update_auto_turn(v_ego * 3.6, sm, self.xTurnInfoNext, self.xDistToTurnNext, False)
@@ -1625,6 +1629,15 @@ class CarrotServ:
     if use_next_atc and next_ready:
       if 0 < self.xDistToTurnNext < 250 and not atc_type_next.endswith(" prepare"):
         self.atcType = atc_type_next
+
+    # Kans: 고속도로에서 우측 분기 안내가 끝나면(통과/취소 후 통과) JC 램프로 들어간 것으로 보고 램프 끝 합류 구간을 연다
+    on_highway = self.roadcate in [0, 1] or self.nRoadLimitSpeed >= 70
+    fork_right_passed = (prev_atc_type.startswith("fork right") and not prev_atc_type.endswith(" prepare")
+                         and not self.atcType.startswith("fork right"))
+    if on_highway and fork_right_passed:
+      self.merge_left_remain = MERGE_FORK_WINDOW_DIST
+      cloudlog.warning(f"[carrot merge] highway fork right passed: prevAtc={prev_atc_type} atc={self.atcType} roadcate={self.roadcate} "
+                       f"nRoadLimitSpeed={self.nRoadLimitSpeed:.0f} xTurnInfo={self.xTurnInfo} xDistToTurn={self.xDistToTurn}")
 
     if self.nSdiType  >= 0: # or self.active_carrot > 0:
       pass
