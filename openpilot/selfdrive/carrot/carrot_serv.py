@@ -173,6 +173,7 @@ class CarrotServ:
     # Kans: 진입 램프 본선 합류 구간의 남은 거리, 고속도로가 아닌 길을 연속으로 달린 거리 (시동 직후는 0)
     self.merge_left_remain = 0.0
     self.non_highway_dist = 0.0
+    self.atcType = "none"
 
     self.nPosSpeed = 0.0
     self.nPosAngle = 0.0
