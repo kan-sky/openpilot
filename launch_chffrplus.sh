@@ -57,7 +57,10 @@ function ensure_python_package {
 
   echo "${package_name} not found, installing."
   prepare_pip_target
-  if python3 -m pip install --disable-pip-version-check --no-input --timeout 15 --retries 2 \
+  # Kans: pip는 휠을 TMPDIR(/tmp, 작은 tmpfs)에 풀었다가 옮긴다. av(약 40 MB 휠)가 들어가는 aiortc는
+  # 여기서 No space left on device로 실패하므로 임시 폴더를 /data에 둔다
+  mkdir -p /data/tmp/pip
+  if TMPDIR=/data/tmp/pip python3 -m pip install --disable-pip-version-check --no-input --timeout 15 --retries 2 \
        "${PIP_TARGET_ARGS[@]}" --upgrade "$package_name" && \
      python3 -c "import ${import_name}" > /dev/null 2>&1; then
     echo "${package_name} installed."
