@@ -84,6 +84,43 @@ function bootstrap_runtime_dependencies {
   ensure_python_package shapely shapely 1 --no-deps
 }
 
+# Kans: 부팅 직후에는 와이파이/DNS가 아직 안 올라와 pip가 pypi.org 이름 해석에 실패한다.
+# 이름 해석이 될 때까지 최대 $1초 기다린다
+function wait_for_pypi {
+  local timeout="${1:-60}"
+  local waited=0
+  while ! python3 -c "import socket; socket.getaddrinfo('pypi.org', 443)" > /dev/null 2>&1; do
+    if [ "$waited" -ge "$timeout" ]; then
+      echo "pypi.org not reachable after ${timeout}s."
+      return 1
+    fi
+    sleep 2
+    waited=$((waited + 2))
+  done
+  return 0
+}
+
+# Kans: 네트워크를 기다리며 여러 번 다시 시도하고, 끝내 실패해도 멈추지 않고 부팅을 계속한다
+# (화면/SSH를 쓸 수 있어야 원인을 볼 수 있다). 실패 내용은 /data/bootstrap_deps.log에 남긴다
+function bootstrap_with_retry {
+  local log="/data/bootstrap_deps.log"
+  local round
+  for round in 1 2 3 4 5; do
+    if bootstrap_runtime_dependencies; then
+      rm -f "$log"
+      return 0
+    fi
+    echo "bootstrap round ${round} failed, waiting for network."
+    wait_for_pypi 60
+  done
+  {
+    date
+    echo "required python packages still missing after retries; continuing boot."
+    bootstrap_runtime_dependencies 2>&1
+  } > "$log" 2>&1
+  return 1
+}
+
 function agnos_init {
   # TODO: move this to agnos
   sudo rm -f /data/etc/NetworkManager/system-connections/*.nmmeta
@@ -176,9 +213,7 @@ function launch {
   # bootstrap them before the first SCons invocation. Runs unconditionally
   # (including on prebuilt images) - each package's own already-installed
   # check makes that a fast no-op when nothing's missing.
-  if ! bootstrap_runtime_dependencies; then
-    while true; do sleep 1; done
-  fi
+  bootstrap_with_retry
 
   # start manager
   cd openpilot/system/manager
