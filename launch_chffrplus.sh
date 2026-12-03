@@ -17,6 +17,26 @@ DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null && pwd )"
 
 source "$DIR/launch_env.sh"
 
+# Kans: AGNOS venv(/usr/local/venv)는 시스템 파티션이라 평소 읽기 전용이다. 첫 부팅(boot_finish 없음)에만
+# rw로 다시 마운트되므로, 재시작 후 설치하면 Read-only file system으로 실패한다.
+# 설치가 필요할 때 venv가 쓰기 가능하도록 다시 마운트하고, 그래도 안 되면 /data/pylibs(PYTHONPATH에 포함)에 설치한다
+PIP_TARGET_ARGS=()
+function prepare_pip_target {
+  local site
+  site="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])' 2>/dev/null)"
+  if [ -n "$site" ] && [ ! -w "$site" ]; then
+    sudo mount -o rw,remount /system > /dev/null 2>&1 || mount -o rw,remount /system > /dev/null 2>&1
+    sudo mount -o rw,remount / > /dev/null 2>&1
+  fi
+  if [ -n "$site" ] && [ -w "$site" ]; then
+    PIP_TARGET_ARGS=()
+  else
+    echo "python venv is read-only, installing into /data/pylibs."
+    mkdir -p /data/pylibs
+    PIP_TARGET_ARGS=(--target /data/pylibs)
+  fi
+}
+
 # Kans: check install carrot package
 function ensure_python_package {
   # Installing/updating this fork always happens over a network connection
@@ -36,8 +56,9 @@ function ensure_python_package {
   fi
 
   echo "${package_name} not found, installing."
+  prepare_pip_target
   if python3 -m pip install --disable-pip-version-check --no-input --timeout 15 --retries 2 \
-       --upgrade "$package_name" && \
+       "${PIP_TARGET_ARGS[@]}" --upgrade "$package_name" && \
      python3 -c "import ${import_name}" > /dev/null 2>&1; then
     echo "${package_name} installed."
     return 0
