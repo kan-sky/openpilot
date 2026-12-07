@@ -57,6 +57,9 @@ class RadarInterface(RadarInterfaceBase):
     # 받기 전까지는 빈 RadarData를 내보내 비전 단독으로 주행 (radarUnavailable=True와 동일 동작)
     self.radar_seen = False
 
+    # 레이더 센서 가림(FLRRSnsrBlckd) 상태 (변화 시에만 로그)
+    self.radar_blocked = False
+
   def update(self, can_strings):
     # 레이더가 완전히 비활성(CP.radarUnavailable=True)인 경우
     if self.rcp is None:
@@ -79,7 +82,13 @@ class RadarInterface(RadarInterfaceBase):
     ret = structs.RadarData()
     header = self.rcp.vl[RADAR_HEADER_MSG]
 
-    fault = header['FLRRSnsrBlckd'] or header['FLRRSnstvFltPrsntInt'] or \
+    # 센서 가림(비/눈/오염)은 고장으로 보지 않음: 오류 없이 트랙만 비워 비전 전용으로 주행 유지
+    blocked = bool(header['FLRRSnsrBlckd'])
+    if blocked != self.radar_blocked:
+      print(f"GM_RADAR sensor blocked={int(blocked)} -> {'vision only' if blocked else 'radar on'}")
+      self.radar_blocked = blocked
+
+    fault = header['FLRRSnstvFltPrsntInt'] or \
       header['FLRRYawRtPlsblityFlt'] or header['FLRRHWFltPrsntInt'] or \
       header['FLRRAntTngFltPrsnt'] or header['FLRRAlgnFltPrsnt']
 
@@ -152,6 +161,10 @@ class RadarInterface(RadarInterfaceBase):
     for oldTarget in list(self.pts.keys()):
       if oldTarget not in currentTargets:
         del self.pts[oldTarget]
+
+    # 센서 가림 중에는 레이더 트랙을 내보내지 않음 (해제 시 트랙 새로 시작)
+    if blocked:
+      self.pts.clear()
 
     ret.points = list(self.pts.values())
     self.updated_messages.clear()
