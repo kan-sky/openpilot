@@ -165,6 +165,7 @@ class RadarInterface(RadarInterfaceBase):
     # 센서 가림 중에는 레이더 트랙을 내보내지 않음 (해제 시 트랙 새로 시작)
     if blocked:
       self.pts.clear()
+    ret.errors.sensorBlocked = blocked
 
     ret.points = list(self.pts.values())
     self.updated_messages.clear()

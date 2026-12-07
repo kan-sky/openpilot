@@ -404,7 +404,8 @@ class SelfdriveD:
         self.events.add(EventName.canError)
       elif self.sm['radarState'].radarErrors.radarUnavailableTemporary:
         self.events.add(EventName.radarTempUnavailable)
-      elif any(self.sm['radarState'].radarErrors.to_dict().values()):
+      elif any(v for k, v in self.sm['radarState'].radarErrors.to_dict().items() if k != 'sensorBlocked'):
+        # 센서 가림은 고장이 아니므로 제외 (비전 전용 주행, 화면 표시만)
         self.events.add(EventName.radarFault)
     if CS.canTimeout:
       self.events.add(EventName.canBusMissing)

@@ -350,6 +350,7 @@ struct RadarData @0x888ad6581cf0aacb {
     radarFault @1 :Bool;
     wrongConfig @2 :Bool;
     radarUnavailableTemporary @3 :Bool;  # radar data is temporarily unavailable due to conditions the car sets
+    sensorBlocked @4 :Bool;  # 센서 가림(비/눈/오염): 고장 아님, 트랙 없이 비전 전용 주행
   }
 
   # similar to LiveTracks

@@ -333,7 +333,14 @@ class AugmentedRoadView(CameraView):
     self._border_text(device_text, rect.x + rect.width - margin, top_y + line_h, "right")
     self._draw_record_indicator(rect.x + margin, top_y + line_h)
     self._border_text(self._git_branch, rect.x + margin, bottom_y, "left")
-    self._border_text(bottom_center, rect.x + rect.width / 2, bottom_y, "center")
+    lane_w = self._border_text(bottom_center, rect.x + rect.width / 2, bottom_y, "center")
+    # 레이더 센서 가림 중이면 차선폭 오른쪽에 비전 전용 주행 표시
+    try:
+      vision_only = sm.valid["radarState"] and sm["radarState"].radarErrors.sensorBlocked
+    except Exception:
+      vision_only = False
+    if vision_only:
+      self._border_text("  VISION ONLY", rect.x + rect.width / 2 + lane_w / 2, bottom_y, "left", rl.Color(255, 165, 0, 255))
     self._border_text(self._network_address, rect.x + rect.width - margin, bottom_y, "right")
   def _switch_stream_if_needed(self, sm):
     if sm['carParams'].openpilotLongitudinalControl and WIDE_CAM in self.available_streams:
