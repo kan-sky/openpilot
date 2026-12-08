@@ -117,7 +117,11 @@ class ManagerProcess(ABC):
       return
 
     cloudlog.info(f"sending signal {sig} to {self.name}")
-    os.kill(self.proc.pid, sig)
+    # 자기 프로세스 그룹을 가진 프로세스(updated)는 그룹 전체에 보내 git gc 자식까지 멈춘다
+    if os.getpgid(self.proc.pid) == self.proc.pid:
+      os.killpg(self.proc.pid, sig)
+    else:
+      os.kill(self.proc.pid, sig)
 
   def get_process_state_msg(self):
     state = log.ManagerState.ProcessState.new_message()

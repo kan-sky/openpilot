@@ -30,6 +30,8 @@ class DesireHelper:
     self.maneuver_type = "none"  # "none" / "turn" / "lane_change"
 
     self.desire = log.Desire.none
+    self.prev_steering_pressed = False
+    self.steering_pressed = False
     # Kans: 운전자 토크로만 시작하는 ATC 대기 중에는 modeld가 preLaneChange에서 주는 사전 차선변경 desire를 막는다
     self.atc_pre_desire_blocked = False
     self.turn_direction = TurnDirection.none
@@ -409,6 +411,10 @@ class DesireHelper:
       self.auto_lane_change_enable = False
       self.next_lane_change = False
 
+    # 인게이지 이후에 새로 시작된 핸들 입력만 토크로 인정한다 (인게이지 전부터 잡고 있던 핸들은 제외)
+    self.steering_pressed = lateral_active and carstate.steeringPressed and (self.steering_pressed or not self.prev_steering_pressed)
+    self.prev_steering_pressed = carstate.steeringPressed
+
     # ───────────────────────── FSM ─────────────────────────
     if not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX or trailer_maneuver_blocked:
       self.lane_change_state = LaneChangeState.off
@@ -502,7 +508,7 @@ class DesireHelper:
 
             # torque direction cond
             torque_cond = (carstate.steeringTorque > 0) if blinker_state == BLINKER_LEFT else (carstate.steeringTorque < 0)
-            torque_applied = carstate.steeringPressed and torque_cond
+            torque_applied = self.steering_pressed and torque_cond
 
             # BSD config
             ignore_bsd = (self.laneChangeBsd < 0)

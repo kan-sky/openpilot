@@ -421,6 +421,8 @@ class Updater:
 
 
 def main() -> None:
+  # 프로세스 그룹을 따로 만들어 manager가 멈출 때 git gc 자식까지 같이 멈추게 한다
+  os.setpgrp()
   params = Params()
 
   if params.get_bool("DisableUpdates"):
