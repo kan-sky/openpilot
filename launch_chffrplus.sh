@@ -113,7 +113,7 @@ function bootstrap_runtime_dependencies {
 function wait_for_pypi {
   local timeout="${1:-60}"
   local waited=0
-  while ! python3 -c "import socket; socket.getaddrinfo('pypi.org', 443)" > /dev/null 2>&1; do
+  while ! timeout 5 python3 -c "import socket; socket.getaddrinfo('pypi.org', 443)" > /dev/null 2>&1; do
     if [ "$waited" -ge "$timeout" ]; then
       echo "pypi.org not reachable after ${timeout}s."
       return 1
@@ -124,23 +124,55 @@ function wait_for_pypi {
   return 0
 }
 
-# Kans: 네트워크를 기다리며 여러 번 다시 시도하고, 끝내 실패해도 멈추지 않고 부팅을 계속한다
-# (화면/SSH를 쓸 수 있어야 원인을 볼 수 있다). 실패 내용은 /data/bootstrap_deps.log에 남긴다
+# Kans: 필수 패키지 import 이름 (bootstrap_runtime_dependencies의 필수(1) 목록과 같게 유지)
+REQUIRED_IMPORTS="serial msgpack aiohttp av aiortc psutil crcmod jsonrpc qrcode shapely"
+
+function required_deps_present {
+  python3 -c "import $(echo $REQUIRED_IMPORTS | tr ' ' ',')" > /dev/null 2>&1
+}
+
+# Kans: 네트워크(pypi.org)가 될 때만 pip를 돌리고, 안 되면 pip 실패를 반복하지 않고 네트워크만 기다린다.
+# 플래시 직후처럼 와이파이가 늦게 붙어도 최대 BOOTSTRAP_MAX_WAIT초 안에 포기하고 부팅을 계속한다
+# (화면/SSH를 쓸 수 있어야 원인을 볼 수 있다). 빠진 패키지는 /data/bootstrap_deps.log에 남긴다
+BOOTSTRAP_MAX_WAIT=180
 function bootstrap_with_retry {
   local log="/data/bootstrap_deps.log"
-  local round
-  for round in 1 2 3 4 5; do
+  local deadline=$((SECONDS + BOOTSTRAP_MAX_WAIT))
+  local round=0
+  local remaining
+
+  # 필수 패키지가 모두 있으면 네트워크를 기다리지 않는다. 선택 패키지는 지금 네트워크가 될 때만 시도한다
+  if required_deps_present; then
+    if wait_for_pypi 0 > /dev/null; then
+      bootstrap_runtime_dependencies
+    fi
+    rm -f "$log"
+    return 0
+  fi
+
+  while [ "$round" -lt 5 ]; do
+    round=$((round + 1))
+    remaining=$((deadline - SECONDS))
+    [ "$remaining" -lt 0 ] && remaining=0
+    if ! wait_for_pypi "$remaining"; then
+      break
+    fi
     if bootstrap_runtime_dependencies; then
       rm -f "$log"
       return 0
     fi
-    echo "bootstrap round ${round} failed, waiting for network."
-    wait_for_pypi 60
+    echo "bootstrap round ${round} failed."
+    [ "$SECONDS" -ge "$deadline" ] && break
+    sleep 5
   done
+
   {
     date
-    echo "required python packages still missing after retries; continuing boot."
-    bootstrap_runtime_dependencies 2>&1
+    echo "required python packages still missing; continuing boot."
+    local name
+    for name in $REQUIRED_IMPORTS; do
+      python3 -c "import ${name}" > /dev/null 2>&1 || echo "missing: ${name}"
+    done
   } > "$log" 2>&1
   return 1
 }
