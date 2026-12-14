@@ -334,6 +334,25 @@ typedef struct {
 
   bool gm_prev_apply;  // 2CB apply 상승 에지 판정용 (AOL 권한 부여)
 
+  // GM 오토홀드 (크루즈 해제 정지 유지용 마찰 브레이크 허용 판정)
+  bool gm_hold_seen[7];
+  uint32_t gm_hold_us[7];
+  bool gm_hold_brake_unavailable;
+  bool gm_hold_main;
+  bool gm_hold_forward;
+  bool gm_hold_gas;
+  bool gm_hold_brake;
+  bool gm_hold_regen;
+  bool gm_hold_stopped;
+  bool gm_hold_armed;
+  bool gm_hold_moving;
+  uint8_t gm_hold_acc;
+  uint32_t gm_hold_drive_us;
+  uint32_t gm_hold_regen_release_us;
+  bool gm_hold_regen_released;
+  bool gm_hold_counter_seen;
+  uint8_t gm_hold_counter;
+
   int honda_brake;
   bool honda_brake_switch_prev;
   bool honda_fwd_brake;
@@ -373,6 +392,10 @@ typedef struct {
   bool gm_force_ascm;
   bool gm_force_brake_c9;
   bool gm_ev;
+  bool gm_auto_hold;
+  bool gm_hold_alt_brake;
+  bool gm_hold_has_regen;
+  uint8_t gm_hold_tx_bus;
   bool enable_gas_interceptor;
 
   bool honda_alt_brake_msg;

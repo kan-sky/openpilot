@@ -1,6 +1,7 @@
 #pragma once
 
 #include "opendbc/safety/declarations.h"
+#include "opendbc/safety/modes/gm_auto_hold.h"
 
 // TODO: do checksum and counter checks. Add correct timestep, 0.1s for now.
 #define GM_COMMON_RX_CHECKS \
@@ -116,6 +117,8 @@ static void gm_rx_hook(const CANPacket_t *msg) {
   if (msg->addr == 0xC9U) {
     safety.acc_main_on = GET_BIT(msg, 29U);
   }
+
+  gm_hold_rx(msg);
 }
 
 static bool gm_tx_hook(const CANPacket_t *msg) {
@@ -135,8 +138,16 @@ static bool gm_tx_hook(const CANPacket_t *msg) {
   if (msg->addr == 0x315U) {
     int brake = ((msg->data[0] & 0xFU) << 8) + msg->data[1];
     brake = (0x1000 - brake) & 0xFFF;
-    if (longitudinal_brake_checks(brake, *safety_setup.gm_long_limits)) {
+    if (safety_setup.gm_auto_hold && !get_longitudinal_allowed()) {
+      // 크루즈 해제 상태: 오토홀드 규칙으로만 판정
+      tx = gm_hold_brake_tx(msg, brake);
+    } else if (longitudinal_brake_checks(brake, *safety_setup.gm_long_limits)) {
       tx = false;
+    } else {
+      // 일반 롱 브레이크 권한 유지
+    }
+    if (safety_setup.gm_auto_hold && get_longitudinal_allowed()) {
+      safety.gm_hold_counter_seen = false;
     }
   }
 
@@ -211,6 +222,7 @@ static safety_config gm_init(uint16_t param) {
   const uint16_t GM_PARAM_HW_SDGM = 128;
   const uint16_t GM_PARAM_ASCM_INT = 256;
   const uint16_t GM_PARAM_FORCE_BRAKE_C9 = 512;
+  const uint16_t GM_PARAM_AUTO_HOLD = 1024;
 
   // common safety checks assume unscaled integer values
   static const int GM_GAS_TO_CAN = 8;  // 1 / 0.125
@@ -274,6 +286,15 @@ static safety_config gm_init(uint16_t param) {
     GM_COMMON_RX_CHECKS
     GM_ACC_RX_CHECKS
     {.msg = {{0xBD, 0, 7, 40U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+  };
+
+  // 오토홀드: 기어(0x1F5)와 마찰브레이크 상태(0x232)도 safety rx 훅으로 받아야 함
+  static const RxCheck gm_ev_hold_rx_checks[] = {
+    GM_COMMON_RX_CHECKS
+    GM_ACC_RX_CHECKS
+    {.msg = {{0xBD, 0, 7, 40U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x1F5, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x232, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
   static const RxCheck gm_ascm_int_rx_checks[] = {
@@ -344,6 +365,12 @@ static safety_config gm_init(uint16_t param) {
   }
 
   safety_setup.gm_ev = GET_FLAG(param, GM_PARAM_EV);
+
+  // 오토홀드: ASCM 게이트웨이 EV(Volt)만. 브레이크 페달은 0xF1, 0x315는 섀시 버스(2)
+  safety_setup.gm_auto_hold = GET_FLAG(param, GM_PARAM_AUTO_HOLD) && (safety_setup.gm_hw == GM_ASCM) && safety_setup.gm_ev;
+  safety_setup.gm_hold_alt_brake = safety_setup.gm_ev;
+  safety_setup.gm_hold_has_regen = safety_setup.gm_ev;
+  safety_setup.gm_hold_tx_bus = 2U;
   if (safety_setup.gm_hw != GM_SDGM) {
     if (safety_setup.enable_gas_interceptor) {
       SET_RX_CHECKS(gm_pedal_rx_checks, ret);
@@ -351,6 +378,8 @@ static safety_config gm_init(uint16_t param) {
       SET_RX_CHECKS(gm_no_acc_ev_rx_checks, ret);
     } else if (!safety_setup.gm_has_acc && !safety_setup.gm_ev) {
       SET_RX_CHECKS(gm_no_acc_rx_checks, ret);
+    } else if (safety_setup.gm_ev && safety_setup.gm_auto_hold) {
+      SET_RX_CHECKS(gm_ev_hold_rx_checks, ret);
     } else if (safety_setup.gm_ev) {
       SET_RX_CHECKS(gm_ev_rx_checks, ret);
     } else if (gm_ascm_int) {

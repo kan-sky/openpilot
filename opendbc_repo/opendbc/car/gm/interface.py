@@ -211,6 +211,9 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[0].safetyParam |= GMSafetyFlags.HW_ASCM_LONG.value
       ret.openpilotLongitudinalControl = True
       ret.networkLocation = NetworkLocation.gateway
+      # Kans: 크루즈 해제 정지 상태의 오토홀드 마찰 브레이크를 safety가 허용 (EV 전용, gm_auto_hold.h)
+      if candidate in EV_CAR:
+        ret.safetyConfigs[0].safetyParam |= GMSafetyFlags.AUTO_HOLD.value
       # LRR messages can take up to a few seconds to start sending after ignition, check camera data as well which starts earlier
       ret.radarUnavailable = False # RADAR_HEADER_MSG not in fingerprint[CanBus.OBSTACLE] and CAMERA_DATA_HEADER_MSG not in fingerprint[CanBus.OBSTACLE] and not docs
       ret.pcmCruise = False  # stock non-adaptive cruise control is kept off
@@ -220,7 +223,8 @@ class CarInterface(CarInterfaceBase):
 
       # Tuning
       # Kans: 저속 적분값 2.4는 브레이크 지연(0.4~0.5초)과 맞물려 정지직전 감속/가속을 2~3회 반복하므로 사용하지 않는다
-      ret.longitudinalTuning.kiV = [0.34, 1.2]
+      # 감속 중 양(+) 적분 해제/출력 제한(gm/longitudinal.py)과 함께 쓰는 값
+      ret.longitudinalTuning.kiV = [0.5, 0.5]
 
     # These cars have been put into dashcam only due to both a lack of users and test coverage.
     # These cars likely still work fine. Once a user confirms each car works and a test route is
@@ -248,7 +252,7 @@ class CarInterface(CarInterfaceBase):
       ret.vEgoStarting = 0.35  # 출발상태로 판단하는 속도(값이 클수록 더 높은 속도까지 내주어서 출발가속이 강해질 수 있음)
       ret.startAccel = 1.9
       # Kans: 정지 직후 정지유지 감속(StoppingAccel)까지 끌어내리는 속도 (m/s^2/s)
-      ret.stoppingDecelRate = 1.2
+      ret.stoppingDecelRate = 3.0
 
     elif candidate == CAR.GMC_ACADIA:
       ret.minEnableSpeed = -1.  # engage speed is decided by pcm

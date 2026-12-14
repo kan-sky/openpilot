@@ -83,6 +83,7 @@ class GMSafetyFlags(IntFlag):
   HW_SDGM = 128
   ASCM_INT = 256
   FORCE_BRAKE_C9 = 512
+  AUTO_HOLD = 1024
 
 
 class GMFlags(IntFlag):

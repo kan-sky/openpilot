@@ -4,7 +4,7 @@ from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
-from opendbc.car.gm.values import DBC, CanBus, AccState, CruiseButtons, STEER_THRESHOLD, SDGM_CAR, ALT_ACCS, GMFlags, EV_CAR
+from opendbc.car.gm.values import DBC, CanBus, AccState, CruiseButtons, STEER_THRESHOLD, SDGM_CAR, ALT_ACCS, GMFlags, GMSafetyFlags, EV_CAR
 
 ButtonType = structs.CarState.ButtonEvent.Type
 TransmissionType = structs.CarParams.TransmissionType
@@ -42,6 +42,13 @@ class CarState(CarStateBase):
     self.autoHold = True
     self.autoHoldActive = False
     self.autoHoldActivated = False
+    # Kans: 오토홀드 브레이크용 물리 입력 (safety gm_auto_hold.h와 같은 메시지/조건)
+    self.hold_brake_supported = bool(CP.safetyConfigs[0].safetyParam & GMSafetyFlags.AUTO_HOLD)
+    self.hold_sources: tuple[int, ...] = ()
+    self.hold_forward = False
+    self.hold_moving = False
+    self.hold_wheel_ns = 0
+    self.hold_unavailable = True
 
     self.distance_button = 0
     self.lfa_button = None  # Kans: 현대 LFA 버튼과 같은 역할 (GM DBC: ASCMSteeringButton.LKAButton, 토글 상태값)
@@ -170,6 +177,18 @@ class CarState(CarStateBase):
     # Kans: 부팅초기 레이더/ACC 웜업 중 Cruise FAULT 무시
     cruise_faulted = pt_cp.vl["AcceleratorPedal2"]["CruiseState"] == AccState.FAULTED
     friction_brake_unavailable = pt_cp.vl["EBCMFrictionBrakeStatus"]["FrictionBrakeUnavailable"] == 1
+    if self.hold_brake_supported:
+      hold_names = (("ECMEngineStatus", "CruiseMainOn"), ("ECMPRDNL2", "PRNDL2"), ("EBCMBrakePedalPosition", "BrakePedalPosition"),
+                    ("AcceleratorPedal2", "CruiseState"), ("EBCMWheelSpdRear", "RLWheelSpd"),
+                    ("EBCMFrictionBrakeStatus", "FrictionBrakeUnavailable"), ("EBCMRegenPaddle", "RegenPaddle"))
+      self.hold_sources = tuple(pt_cp.ts_nanos[name][signal] for name, signal in hold_names)
+      gear = pt_cp.vl["ECMPRDNL2"]["PRNDL2"]
+      self.hold_forward = gear in (4, 6) or (4 <= gear <= 7 and pt_cp.vl["ECMPRDNL2"]["ManualMode"] == 1)
+      # 0.1 m/s 초과 (원시단위 12 이상)
+      self.hold_moving = (pt_cp.vl["EBCMWheelSpdRear"]["RLWheelSpd"] >= 12 * 0.0311 and
+                          pt_cp.vl["EBCMWheelSpdRear"]["RRWheelSpd"] >= 12 * 0.0311)
+      self.hold_wheel_ns = pt_cp.ts_nanos["EBCMWheelSpdRear"]["RLWheelSpd"]
+      self.hold_unavailable = friction_brake_unavailable
     startup_fault_ignore = (time.monotonic() - self.startup_time) < 60.0
     ret.accFaulted = ((cruise_faulted and not startup_fault_ignore) or friction_brake_unavailable)
     self._acc_faulted_last = ret.accFaulted

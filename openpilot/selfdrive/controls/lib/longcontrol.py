@@ -5,6 +5,7 @@ from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.common.pid import PIDController
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.common.params import Params
+from opendbc.car.gm.longitudinal import long_policy_for
 
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
@@ -55,6 +56,8 @@ class LongControl:
     self.pid = PIDController(0.0, (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
                              rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
+    # Kans: 차종별 PID 보정 정책 (없으면 None)
+    self.policy = long_policy_for(CP)
 
     # Kans: 정지 유지 감속 (StoppingAccel, 0.01 m/s^2 단위)
     self.params = Params()
@@ -80,7 +83,7 @@ class LongControl:
     self.pid._k_i = ([0.0], [ki]) if ki > 0.0 else self.ki_default
     self.kf = kf if kf > 0.0 else 1.0
 
-  def update(self, active, CS, a_target, should_stop, accel_limits):
+  def update(self, active, CS, a_target, should_stop, accel_limits, has_lead=None):
     """Update longitudinal control. This updates the state machine and runs a PID loop"""
     self.readParamCount += 1
     if self.readParamCount >= 100:
@@ -106,6 +109,8 @@ class LongControl:
         # Kans: 차종별 stoppingDecelRate (미설정 차종은 기존 1.0)
         stopping_decel_rate = self.CP.stoppingDecelRate if self.CP.stoppingDecelRate > 0. else 1.0
         output_accel -= stopping_decel_rate * DT_CTRL  # m/s^2/s while trying to stop
+      if self.policy is not None:
+        output_accel = self.policy.stopping_output(output_accel, a_target, should_stop, CS)
       self.reset()
 
     elif self.long_control_state == LongCtrlState.starting:
@@ -115,8 +120,12 @@ class LongControl:
 
     else:  # LongCtrlState.pid
       error = a_target - CS.aEgo
+      if self.policy is not None:
+        self.policy.prepare_pid(self.pid, a_target, error, CS.vEgo, should_stop=should_stop, has_lead=has_lead)
       output_accel = self.pid.update(error, speed=CS.vEgo,
                                      feedforward=a_target * self.kf)
+      if self.policy is not None:
+        output_accel = self.policy.shape_output(output_accel, a_target, error, CS.vEgo)
 
     self.last_output_accel = np.clip(output_accel, accel_limits[0], accel_limits[1])
     return self.last_output_accel

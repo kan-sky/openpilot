@@ -148,6 +148,9 @@ class CarController(CarControllerBase):
       can_sends.append(gmcan.create_steering_control(self.packer_pt, CanBus.POWERTRAIN, apply_torque, idx, CC.latActive))
 
     if self.CP.openpilotLongitudinalControl:
+      # Kans hook: 오토홀드 브레이크 조건은 매 프레임 추적 (리젠패들 짧은 조작도 safety와 같게 반영)
+      self.auto_hold.update_brake(CC, CS, now_nanos, self.apply_brake)
+
       # Gas/regen, brakes, and UI commands - all at 25Hz
       if self.frame % 4 == 0:
         stopping = actuators.longControlState == LongCtrlState.stopping
@@ -206,9 +209,11 @@ class CarController(CarControllerBase):
         can_sends.append(gmcan.create_gas_regen_command(self.packer_pt, CanBus.POWERTRAIN, send_gas, idx, acc_engaged, at_full_stop))
         if auto_hold_cmd:
           # Kans hook: 오토홀드 브레이크
-          hold_brake = max(self.apply_brake, self.params.NEAR_STOP_BRAKE_PHASE)
+          # safety 홀드 조건(3초 주행 후 무장, 메인 ON, 리젠 쿨다운 등)을 못 채우면 브레이크 0(해제)으로 송신
+          hold_brake = self.auto_hold.hold_brake or 0
           hold_near_stop = CS.out.vEgo < self.params.NEAR_STOP_BRAKE_PHASE
-          can_sends.append(gmcan.create_friction_brake_command(self.packer_ch, friction_brake_bus, hold_brake, idx, False, hold_near_stop, False, self.CP))
+          can_sends.append(gmcan.create_friction_brake_command(self.packer_ch, friction_brake_bus, hold_brake, idx, False, hold_near_stop, False,
+                                                               self.CP, auto_hold=hold_brake > 0))
           CS.autoHoldActivated = True
         else:
           can_sends.append(gmcan.create_friction_brake_command(self.packer_ch, friction_brake_bus, self.apply_brake,
