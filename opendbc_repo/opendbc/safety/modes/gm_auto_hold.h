@@ -44,9 +44,15 @@ static void gm_hold_rx(const CANPacket_t *msg) {
       if (!safety.gm_hold_forward) {
         safety.gm_hold_drive_us = 0U;
       }
-    } else if ((msg->addr == (safety_setup.gm_hold_alt_brake ? 0xF1U : 0xBEU)) && (GET_LEN(msg) == 6U)) {
+    } else if (safety_setup.gm_hold_alt_brake && (msg->addr == 0xF1U) && (GET_LEN(msg) == 6U)) {
+      // EV: EBCM 브레이크 페달 센서
       source = 2;
-      safety.gm_hold_brake = msg->data[1] >= (safety_setup.gm_hold_alt_brake ? 6U : 8U);
+      safety.gm_hold_brake = msg->data[1] >= 6U;
+    } else if (!safety_setup.gm_hold_alt_brake && (msg->addr == 0xBEU) &&
+               ((GET_LEN(msg) == 6U) || (GET_LEN(msg) == 7U) || (GET_LEN(msg) == 8U))) {
+      // 내연기관 게이트웨이: ECMAcceleratorPos 브레이크 위치
+      source = 2;
+      safety.gm_hold_brake = msg->data[1] >= 8U;
     } else if ((msg->addr == 0x1C4U) && (GET_LEN(msg) == 8U)) {
       source = 3;
       safety.gm_hold_gas = msg->data[5] != 0U;

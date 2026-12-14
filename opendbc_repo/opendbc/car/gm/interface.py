@@ -211,9 +211,6 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[0].safetyParam |= GMSafetyFlags.HW_ASCM_LONG.value
       ret.openpilotLongitudinalControl = True
       ret.networkLocation = NetworkLocation.gateway
-      # Kans: 크루즈 해제 정지 상태의 오토홀드 마찰 브레이크를 safety가 허용 (EV 전용, gm_auto_hold.h)
-      if candidate in EV_CAR:
-        ret.safetyConfigs[0].safetyParam |= GMSafetyFlags.AUTO_HOLD.value
       # LRR messages can take up to a few seconds to start sending after ignition, check camera data as well which starts earlier
       ret.radarUnavailable = False # RADAR_HEADER_MSG not in fingerprint[CanBus.OBSTACLE] and CAMERA_DATA_HEADER_MSG not in fingerprint[CanBus.OBSTACLE] and not docs
       ret.pcmCruise = False  # stock non-adaptive cruise control is kept off
@@ -317,6 +314,13 @@ class CarInterface(CarInterfaceBase):
     # Kans: 0xBE(ECMAcceleratorPos) 없는 차량 표시 (오토홀드 브레이크 압력 기준)
     if ACCELERATOR_POS_MSG not in fingerprint[CanBus.POWERTRAIN]:
       ret.flags |= GMFlags.NO_ACCELERATOR_POS_MSG.value
+
+    # Kans: 크루즈 해제 정지 상태의 오토홀드 마찰 브레이크를 safety가 허용 (gm_auto_hold.h)
+    # ASCM 게이트웨이 Volt, LaCrosse만 (내연기관은 0xBE 브레이크 위치 필요)
+    if ret.openpilotLongitudinalControl and ret.networkLocation == NetworkLocation.gateway:
+      if candidate == CAR.CHEVROLET_VOLT or (candidate == CAR.BUICK_LACROSSE and
+                                             not (ret.flags & GMFlags.NO_ACCELERATOR_POS_MSG)):
+        ret.safetyConfigs[0].safetyParam |= GMSafetyFlags.AUTO_HOLD.value
     return ret
 
   def apply(self, c, now_nanos=None):

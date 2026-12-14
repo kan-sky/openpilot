@@ -297,6 +297,13 @@ static safety_config gm_init(uint16_t param) {
     {.msg = {{0x232, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
+  static const RxCheck gm_hold_rx_checks[] = {
+    GM_COMMON_RX_CHECKS
+    GM_ACC_RX_CHECKS
+    {.msg = {{0x1F5, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x232, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+  };
+
   static const RxCheck gm_ascm_int_rx_checks[] = {
     GM_COMMON_RX_CHECKS
     GM_ACC_RX_CHECKS
@@ -366,8 +373,9 @@ static safety_config gm_init(uint16_t param) {
 
   safety_setup.gm_ev = GET_FLAG(param, GM_PARAM_EV);
 
-  // 오토홀드: ASCM 게이트웨이 EV(Volt)만. 브레이크 페달은 0xF1, 0x315는 섀시 버스(2)
-  safety_setup.gm_auto_hold = GET_FLAG(param, GM_PARAM_AUTO_HOLD) && (safety_setup.gm_hw == GM_ASCM) && safety_setup.gm_ev;
+  // 오토홀드: ASCM 게이트웨이만 (0x315 섀시 버스 2). 브레이크 EV=0xF1 / 내연기관=0xBE
+  safety_setup.gm_auto_hold = GET_FLAG(param, GM_PARAM_AUTO_HOLD) && (safety_setup.gm_hw == GM_ASCM) && !gm_ascm_int &&
+                              safety_setup.gm_has_acc && !safety_setup.gm_pedal_long && !safety_setup.enable_gas_interceptor;
   safety_setup.gm_hold_alt_brake = safety_setup.gm_ev;
   safety_setup.gm_hold_has_regen = safety_setup.gm_ev;
   safety_setup.gm_hold_tx_bus = 2U;
@@ -382,6 +390,8 @@ static safety_config gm_init(uint16_t param) {
       SET_RX_CHECKS(gm_ev_hold_rx_checks, ret);
     } else if (safety_setup.gm_ev) {
       SET_RX_CHECKS(gm_ev_rx_checks, ret);
+    } else if (safety_setup.gm_auto_hold) {
+      SET_RX_CHECKS(gm_hold_rx_checks, ret);
     } else if (gm_ascm_int) {
       SET_RX_CHECKS(gm_ascm_int_rx_checks, ret);
     } else {}

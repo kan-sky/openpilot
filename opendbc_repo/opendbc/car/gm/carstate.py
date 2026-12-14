@@ -178,9 +178,16 @@ class CarState(CarStateBase):
     cruise_faulted = pt_cp.vl["AcceleratorPedal2"]["CruiseState"] == AccState.FAULTED
     friction_brake_unavailable = pt_cp.vl["EBCMFrictionBrakeStatus"]["FrictionBrakeUnavailable"] == 1
     if self.hold_brake_supported:
-      hold_names = (("ECMEngineStatus", "CruiseMainOn"), ("ECMPRDNL2", "PRNDL2"), ("EBCMBrakePedalPosition", "BrakePedalPosition"),
+      # 브레이크 출처는 safety와 같게: EV=0xF1, 내연기관=0xBE
+      if self.CP.carFingerprint in EV_CAR:
+        hold_brake_src = ("EBCMBrakePedalPosition", "BrakePedalPosition")
+      else:
+        hold_brake_src = ("ECMAcceleratorPos", "BrakePedalPos")
+      hold_names = (("ECMEngineStatus", "CruiseMainOn"), ("ECMPRDNL2", "PRNDL2"), hold_brake_src,
                     ("AcceleratorPedal2", "CruiseState"), ("EBCMWheelSpdRear", "RLWheelSpd"),
-                    ("EBCMFrictionBrakeStatus", "FrictionBrakeUnavailable"), ("EBCMRegenPaddle", "RegenPaddle"))
+                    ("EBCMFrictionBrakeStatus", "FrictionBrakeUnavailable"))
+      if self.CP.transmissionType == TransmissionType.direct:
+        hold_names += (("EBCMRegenPaddle", "RegenPaddle"),)
       self.hold_sources = tuple(pt_cp.ts_nanos[name][signal] for name, signal in hold_names)
       gear = pt_cp.vl["ECMPRDNL2"]["PRNDL2"]
       self.hold_forward = gear in (4, 6) or (4 <= gear <= 7 and pt_cp.vl["ECMPRDNL2"]["ManualMode"] == 1)
