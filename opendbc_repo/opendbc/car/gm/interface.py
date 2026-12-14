@@ -11,7 +11,7 @@ from opendbc.car.gm.carcontroller import CarController
 from opendbc.car.gm.carstate import CarState
 from opendbc.car.gm.auto_hold import update_auto_hold
 from opendbc.car.gm.radar_interface import RadarInterface, RADAR_HEADER_MSG, CAMERA_DATA_HEADER_MSG
-from opendbc.car.gm.values import CAR, CarControllerParams, EV_CAR, CAMERA_ACC_CAR, SDGM_CAR, ALT_ACCS, CanBus, GMFlags, GMSafetyFlags
+from opendbc.car.gm.values import CAR, CarControllerParams, EV_CAR, CAMERA_ACC_CAR, SDGM_CAR, ALT_ACCS, CC_ONLY_CAR, CanBus, GMFlags, GMSafetyFlags
 from opendbc.car.interfaces import CarInterfaceBase, TorqueFromLateralAccelCallbackType, LateralAccelFromTorqueCallbackType
 
 TransmissionType = structs.CarParams.TransmissionType
@@ -207,6 +207,26 @@ class CarInterface(CarInterfaceBase):
         ret.openpilotLongitudinalControl = False
         ret.minEnableSpeed = -1.  # engage speed is decided by PCM
 
+    elif candidate in CC_ONLY_CAR:
+      # 순정 CC(ACC 없음): 게이트웨이 하네스, 가스/브레이크 대신 0x1E1 버튼으로 순정 크루즈 설정속도를 조절
+      ret.networkLocation = NetworkLocation.gateway
+      ret.radarUnavailable = True
+      ret.alphaLongitudinalAvailable = False
+      ret.openpilotLongitudinalControl = True
+      ret.pcmCruise = False
+      ret.flags |= GMFlags.CC_LONG.value
+      ret.safetyConfigs[0].safetyParam |= GMSafetyFlags.NO_ACC.value | GMSafetyFlags.CC_LONG.value
+      # 순정 CC가 받아주는 최저 속도
+      ret.minEnableSpeed = 24 * CV.MPH_TO_MS
+      ret.minSteerSpeed = 7 * CV.MPH_TO_MS
+      ret.longitudinalActuatorDelay = 1.0
+      ret.longitudinalTuning.kiBP = [0.0]
+      ret.longitudinalTuning.kiV = [0.1]
+      ret.stopAccel = -1.5 if candidate == CAR.CHEVROLET_MALIBU_CC else -2.0
+      ret.stoppingDecelRate = 11.18
+      # safety는 0xBE(ECMAcceleratorPos, 6바이트)를 브레이크/소스로 요구. 없으면 대시캠으로
+      ret.dashcamOnly = fingerprint[CanBus.POWERTRAIN].get(ACCELERATOR_POS_MSG) != 6 and not docs
+
     else:  # ASCM, OBD-II harness
       ret.safetyConfigs[0].safetyParam |= GMSafetyFlags.HW_ASCM_LONG.value
       ret.openpilotLongitudinalControl = True
@@ -236,7 +256,8 @@ class CarInterface(CarInterfaceBase):
     ret.steerActuatorDelay = 0.3  # Default delay, not measured yet
 
     ret.steerLimitTimer = 0.4
-    ret.longitudinalActuatorDelay = 0.3  # large delay to initially start braking
+    if candidate not in CC_ONLY_CAR:
+      ret.longitudinalActuatorDelay = 0.3  # large delay to initially start braking
 
     if candidate == CAR.CHEVROLET_VOLT:
       # Kans: 토크 횡제어 + NNFF (튜닝값은 LateralTorqueCustom 파라미터)
@@ -311,6 +332,13 @@ class CarInterface(CarInterfaceBase):
       CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
       ret.dashcamOnly = True  # Needs steerRatio, tireStiffness, and lat accel factor tuning
 
+    elif candidate in CC_ONLY_CAR:
+      if candidate == CAR.CADILLAC_XT4_CC:
+        ret.minSteerSpeed = 30 * CV.MPH_TO_MS
+      if candidate not in (CAR.CADILLAC_CT6_CC, CAR.CHEVROLET_EQUINOX_CC):
+        ret.steerActuatorDelay = 0.2
+      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+
     # Kans: 0xBE(ECMAcceleratorPos) 없는 차량 표시 (오토홀드 브레이크 압력 기준)
     if ACCELERATOR_POS_MSG not in fingerprint[CanBus.POWERTRAIN]:
       ret.flags |= GMFlags.NO_ACCELERATOR_POS_MSG.value
@@ -324,6 +352,7 @@ class CarInterface(CarInterfaceBase):
     return ret
 
   def apply(self, c, now_nanos=None):
-    # Kans hook: 오토홀드 판정(auto_hold.py) 후 carcontroller
-    update_auto_hold(self.CS, self.CP)
+    # Kans hook: 오토홀드 판정(auto_hold.py) 후 carcontroller. 순정 CC 차량은 브레이크 제어가 없어 제외
+    if not self.CP.flags & GMFlags.CC_LONG:
+      update_auto_hold(self.CS, self.CP)
     return super().apply(c, now_nanos)

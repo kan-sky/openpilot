@@ -25,6 +25,8 @@ enum {
   GM_BTN_CANCEL = 6,
 };
 
+#include "opendbc/safety/modes/gm_cc_long.h"
+
 static void gm_rx_hook(const CANPacket_t *msg) {
   const int GM_STANDSTILL_THRSLD = 10;  // 0.311kph
   const int GM_GAS_INTERCEPTOR_THRESHOLD = 550;
@@ -104,7 +106,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
   }
 
   // ACC engaged status from camera/SDGM
-  if (msg_matches(msg, 0x370U, 2U)) {
+  if (msg_matches(msg, 0x370U, 2U) && !safety_setup.gm_cc_long) {
     bool cruise_engaged = GET_BIT(msg, 23U);  // ACCCmdActive
     if (safety_setup.gm_pcm_cruise) {
       pcm_cruise_check(cruise_engaged);
@@ -119,6 +121,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
   }
 
   gm_hold_rx(msg);
+  gm_cc_rx(msg);
 }
 
 static bool gm_tx_hook(const CANPacket_t *msg) {
@@ -161,6 +164,11 @@ static bool gm_tx_hook(const CANPacket_t *msg) {
     if (steer_torque_cmd_checks(desired_torque, steer_req, GM_STEERING_LIMITS)) {
       // tx = false;
     }
+
+    // 순정 CC: 소스 끊김/메인 OFF/비전진 기어에서는 조향 토크 차단
+    if (safety_setup.gm_cc_long && !gm_cc_steer_allowed(desired_torque)) {
+      tx = false;
+    }
   }
 
   // GAS/REGEN: safety check
@@ -201,6 +209,16 @@ static bool gm_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  // 순정 CC: 버튼은 크레딧/카운터/간격 규칙으로만, ASCM keepalive는 전부 0만
+  if ((msg->addr == 0x1E1U) && safety_setup.gm_cc_long) {
+    tx = gm_cc_button_tx(msg);
+  }
+  if (((msg->addr == 0x409U) || (msg->addr == 0x40AU)) && safety_setup.gm_cc_long) {
+    for (uint8_t i = 0U; i < 7U; i++) {
+      tx = tx && (msg->data[i] == 0U);
+    }
+  }
+
   // GAS: safety check (interceptor)
   if (msg->addr == 0x200U) {
     if (longitudinal_interceptor_checks(msg)) {
@@ -223,6 +241,7 @@ static safety_config gm_init(uint16_t param) {
   const uint16_t GM_PARAM_ASCM_INT = 256;
   const uint16_t GM_PARAM_FORCE_BRAKE_C9 = 512;
   const uint16_t GM_PARAM_AUTO_HOLD = 1024;
+  const uint16_t GM_PARAM_CC_LONG = 2048;
 
   // common safety checks assume unscaled integer values
   static const int GM_GAS_TO_CAN = 8;  // 1 / 0.125
@@ -327,6 +346,25 @@ static safety_config gm_init(uint16_t param) {
     {.msg = {{0x201, 0, 6, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // pedal
   };
 
+  // 순정 CC: ACC가 없어 롱 권한은 0x3D1 순정 크루즈 활성으로만. 브레이크는 0xBE(6바이트)
+  static const RxCheck gm_cc_rx_checks[] = {
+    {.msg = {{0x184, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x34A, 0, 5, 20U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x1E1, 0, 7, 33U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0xBE, 0, 6, 80U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x1C4, 0, 8, 33U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0xC9, 0, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x3D1, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x1F5, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+  };
+
+  static const CanMsg GM_CC_TX_MSGS[] = {
+    {0x180, 0, 4, .check_relay = true},
+    {0x1E1, 0, 7, .check_relay = false},
+    {0x409, 0, 7, .check_relay = false},
+    {0x40A, 0, 7, .check_relay = false},
+  };
+
   static const CanMsg GM_CAM_TX_MSGS[] = {
     {0x180, 0, 4, .check_relay = true},
     {0x200, 0, 6, .check_relay = false},  // pt bus
@@ -379,7 +417,15 @@ static safety_config gm_init(uint16_t param) {
   safety_setup.gm_hold_alt_brake = safety_setup.gm_ev;
   safety_setup.gm_hold_has_regen = safety_setup.gm_ev;
   safety_setup.gm_hold_tx_bus = 2U;
-  if (safety_setup.gm_hw != GM_SDGM) {
+
+  // 순정 CC 버튼 롱: 게이트웨이(ASCM 자리), ACC 없음, 페달/EV 아님
+  safety_setup.gm_cc_long = GET_FLAG(param, GM_PARAM_CC_LONG) && (safety_setup.gm_hw == GM_ASCM) && !safety_setup.gm_force_ascm &&
+                            !gm_ascm_int && !safety_setup.gm_has_acc && !safety_setup.gm_pedal_long &&
+                            !safety_setup.enable_gas_interceptor && !safety_setup.gm_ev;
+  if (safety_setup.gm_cc_long) {
+    SET_RX_CHECKS(gm_cc_rx_checks, ret);
+    SET_TX_MSGS(GM_CC_TX_MSGS, ret);
+  } else if (safety_setup.gm_hw != GM_SDGM) {
     if (safety_setup.enable_gas_interceptor) {
       SET_RX_CHECKS(gm_pedal_rx_checks, ret);
     } else if (!safety_setup.gm_has_acc && safety_setup.gm_ev) {

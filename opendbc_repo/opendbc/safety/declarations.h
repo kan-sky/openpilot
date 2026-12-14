@@ -353,6 +353,25 @@ typedef struct {
   bool gm_hold_counter_seen;
   uint8_t gm_hold_counter;
 
+  // GM 순정 CC 버튼 롱 (0x1E1 SET/RES/CANCEL 송신 허용 판정)
+  bool gm_cc_seen[8];
+  uint32_t gm_cc_us[8];
+  bool gm_cc_main;
+  bool gm_cc_active;
+  bool gm_cc_forward;
+  bool gm_cc_speed;
+  bool gm_cc_neutral;
+  bool gm_cc_credit;
+  uint8_t gm_cc_counter;
+  bool gm_cc_tx_seen;
+  uint32_t gm_cc_tx_us;
+  bool gm_cc_cancel_seen;
+  uint32_t gm_cc_cancel_us;
+  uint32_t gm_cc_stock_speed;
+  uint32_t gm_cc_wheel_sum;
+  bool gm_cc_gas_set_seen;
+  uint32_t gm_cc_gas_set_us;
+
   int honda_brake;
   bool honda_brake_switch_prev;
   bool honda_fwd_brake;
@@ -396,6 +415,7 @@ typedef struct {
   bool gm_hold_alt_brake;
   bool gm_hold_has_regen;
   uint8_t gm_hold_tx_bus;
+  bool gm_cc_long;
   bool enable_gas_interceptor;
 
   bool honda_alt_brake_msg;

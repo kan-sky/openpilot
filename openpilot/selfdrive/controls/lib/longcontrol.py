@@ -53,11 +53,12 @@ class LongControl:
   def __init__(self, CP):
     self.CP = CP
     self.long_control_state = LongCtrlState.off
-    self.pid = PIDController(0.0, (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
+    # Kans: 차종별 PID 보정 정책 (없으면 None). 정책에 kp가 있으면 그 값(속도별 표 가능)을 사용
+    self.policy = long_policy_for(CP)
+    kp = getattr(self.policy, "kp", 0.0)
+    self.pid = PIDController(kp, (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
                              rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
-    # Kans: 차종별 PID 보정 정책 (없으면 None)
-    self.policy = long_policy_for(CP)
 
     # Kans: 정지 유지 감속 (StoppingAccel, 0.01 m/s^2 단위)
     self.params = Params()

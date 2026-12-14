@@ -84,12 +84,14 @@ class GMSafetyFlags(IntFlag):
   ASCM_INT = 256
   FORCE_BRAKE_C9 = 512
   AUTO_HOLD = 1024
+  CC_LONG = 2048  # 순정 CC 차량: 0x1E1 버튼으로 순정 크루즈 설정속도를 조절
 
 
 class GMFlags(IntFlag):
   # Detected flags
   HAS_BSM = 1  # blind spot monitoring
   NO_ACCELERATOR_POS_MSG = 2  # Kans: 0xBE(ECMAcceleratorPos) 없는 차량
+  CC_LONG = 4  # 순정 CC(ACC 없음) 차량의 버튼 롱컨
 
 
 class Footnote(Enum):
@@ -223,6 +225,40 @@ class CAR(Platforms):
     GMCarSpecs(wheelbase=2.94, steerRatio=17.3, centerToFrontRatio=0.5, tireStiffnessFactor=1.0),
   )
 
+  # 순정 CC(ACC 없음) 차량: OBD-II 게이트웨이 하네스, 0x1E1 버튼으로 순정 크루즈 속도 조절
+  CADILLAC_CT6_CC = GMPlatformConfig(
+    [GMCarDocs("Cadillac CT6 (CC)", "Cruise control")],
+    GMCarSpecs(wheelbase=3.11, steerRatio=17.7, centerToFrontRatio=0.4, tireStiffnessFactor=1.0),
+  )
+  CADILLAC_XT4_CC = GMPlatformConfig(
+    [GMCarDocs("Cadillac XT4 (CC)", "Cruise control")],
+    CADILLAC_XT4.specs,
+  )
+  CADILLAC_XT5_CC = GMPlatformConfig(
+    [GMCarDocs("Cadillac XT5 (CC)", "Cruise control")],
+    GMCarSpecs(wheelbase=2.86, steerRatio=16.34, centerToFrontRatio=0.5, tireStiffnessFactor=1.0),
+  )
+  CHEVROLET_EQUINOX_CC = GMPlatformConfig(
+    [GMCarDocs("Chevrolet Equinox (CC)", "Cruise control")],
+    CHEVROLET_EQUINOX.specs,
+  )
+  CHEVROLET_MALIBU_CC = GMPlatformConfig(
+    [GMCarDocs("Chevrolet Malibu (CC)", "Cruise control")],
+    GMCarSpecs(wheelbase=2.8, steerRatio=18.25, centerToFrontRatio=0.4, tireStiffnessFactor=0.997),
+  )
+  CHEVROLET_SUBURBAN_CC = GMPlatformConfig(
+    [GMCarDocs("Chevrolet Suburban (CC)", "Cruise control")],
+    GMCarSpecs(wheelbase=3.302, steerRatio=17.3, centerToFrontRatio=0.49, tireStiffnessFactor=1.0),
+  )
+  CHEVROLET_TRAILBLAZER_CC = GMPlatformConfig(
+    [GMCarDocs("Chevrolet Trailblazer (CC)", "Cruise control")],
+    CHEVROLET_TRAILBLAZER.specs,
+  )
+  GMC_YUKON_CC = GMPlatformConfig(
+    [GMCarDocs("GMC Yukon (CC)", "Cruise control")],
+    GMCarSpecs(wheelbase=2.95, steerRatio=16.3, centerToFrontRatio=0.4, tireStiffnessFactor=1.0),
+  )
+
 
 class CruiseButtons:
   INIT = 0
@@ -310,6 +346,12 @@ ALT_ACCS = {CAR.GMC_YUKON}
 
 # We're integrated at the Safety Data Gateway Module on these cars
 SDGM_CAR = {CAR.CADILLAC_XT4, CAR.CHEVROLET_VOLT_2019, CAR.CHEVROLET_TRAVERSE}
+
+# 순정 CC(ACC 없음) 차량. 오파 롱컨은 0x1E1 버튼(SET/RES/CANCEL)으로 순정 크루즈 설정속도를 움직인다
+CC_ONLY_CAR = {
+  CAR.CADILLAC_CT6_CC, CAR.CADILLAC_XT4_CC, CAR.CADILLAC_XT5_CC, CAR.CHEVROLET_EQUINOX_CC,
+  CAR.CHEVROLET_MALIBU_CC, CAR.CHEVROLET_SUBURBAN_CC, CAR.CHEVROLET_TRAILBLAZER_CC, CAR.GMC_YUKON_CC,
+}
 
 STEER_THRESHOLD = 1.0
 
