@@ -1,0 +1,73 @@
+from openpilot.cereal import log
+from openpilot.common.constants import CV
+
+LaneChangeState = log.LaneChangeState
+LaneChangeDirection = log.LaneChangeDirection
+TurnDirection = log.Desire
+
+LANE_CHANGE_SPEED_MIN = 30 * CV.KPH_TO_MS
+LANE_CHANGE_TIME_MAX = 10.0
+
+# Kans: xDistToTurn이 이 거리 이내면, auto_lane_change_trigger 입장에서는
+# 라이브 edge_available 값과 무관하게 "탈 곳이 있다"로 간주한다. 야간 비전
+# 노이즈가 하필 last-lane이 무장되는 바로 그 프레임에 edge_available을
+# 떨어뜨리면 그 fork의 자동 트리거가 영구히 막혀버리는 문제 때문. ATC가
+# fork/진출을 준비하기 시작하는 지점이 대략 115m라서 그보다 넉넉하게 잡았다
+# - 부족하면 315/415 등으로 더 키워볼 수 있다. `_is_last_lane`의 무장 조건
+# 자체는 이 값과 무관하게 그대로 엄격하다; 실제 실행도 여전히 그 프레임의
+# lane_available_trigger(옆차선이 지금 실시간으로 벌어지고 있다는 신호)가
+# 있어야만 일어난다.
+EDGE_AVAILABLE_MEMORY_DIST = 215.0
+
+# Kans: 한국 차선폭(일반도로 3.0~3.5m, 고속(화)도로 3.5m)을 보수적으로 잡은 값.
+# 옆 차선 바깥선에서 도로 끝까지 이 폭 이상 남으면 옆 차선이 맨 끝 차선이 아니라고 본다.
+LANE_WIDTH_KR = 3.3
+# Kans: 옆 차선이 맨 끝 차선이라는 판단이 이 시간 이상 유지돼야 ATC 자동 차선변경을 허용
+OUTERMOST_LANE_SUSTAIN_SEC = 0.5
+# Kans: 분기 준비(prepare) 중 진출 공간이 먼저 열리면 지시가 올 때는 이미 맨 끝 차선이 아니다.
+# 옆 차선선이 없는 상태에서 이 시간 안에 맨 끝 차선이었으면 맨 끝 차선으로 본다
+LAST_LANE_HOLD_SEC = 3.0
+# Kans: 내비 좌/우회전 지시라도 이 속도 이상이면 교차로 회전이 아니라(고속도로 분기 등) 회전 desire를 주지 않고,
+# 자동 차선변경도 하지 않는다 (운전자 토크로만 시작)
+ATC_TURN_MAX_SPEED = 40 * CV.KPH_TO_MS
+# Kans: 진입 램프 본선 합류 - 램프 왼쪽 벽(차선 없이 도로 끝이 가까움)을 마지막으로 본 뒤 이 시간 안에만 자동 합류
+MERGE_RAMP_MEMORY_SEC = 10.0
+# Kans: 본선 합류 - 목표 차로 앞쪽 차량과의 간격. BSM은 옆/뒤만 보므로 앞쪽에서 조금씩 멀어지는 차(트럭 등)는
+# 전방 레이더 왼쪽 트랙으로 본다. 앞 거리가 속도 x 이 시간(최소 MERGE_FRONT_GAP_MIN)보다 가까우면 시작하지 않고 기다린다
+MERGE_FRONT_GAP_SEC = 1.5
+MERGE_FRONT_GAP_MIN = 10.0
+# Kans: 본선 합류 - 목표 차로로 보는 왼쪽 트랙의 옆 거리 범위 (램프가 굽어 본선과 떨어져 있어 일반 측면 판단보다 넓게)
+MERGE_FRONT_YREL_MIN = 1.5
+MERGE_FRONT_YREL_MAX = 7.0
+
+BLINKER_NONE = 0
+BLINKER_LEFT = 1
+BLINKER_RIGHT = 2
+BLINKER_BOTH = 3
+
+DESIRES = {
+  LaneChangeDirection.none: {
+    LaneChangeState.off: log.Desire.none,
+    LaneChangeState.preLaneChange: log.Desire.none,
+    LaneChangeState.laneChangeStarting: log.Desire.none,
+    LaneChangeState.laneChangeFinishing: log.Desire.none,
+  },
+  LaneChangeDirection.left: {
+    LaneChangeState.off: log.Desire.none,
+    LaneChangeState.preLaneChange: log.Desire.none,
+    LaneChangeState.laneChangeStarting: log.Desire.laneChangeLeft,
+    LaneChangeState.laneChangeFinishing: log.Desire.laneChangeLeft,
+  },
+  LaneChangeDirection.right: {
+    LaneChangeState.off: log.Desire.none,
+    LaneChangeState.preLaneChange: log.Desire.none,
+    LaneChangeState.laneChangeStarting: log.Desire.laneChangeRight,
+    LaneChangeState.laneChangeFinishing: log.Desire.laneChangeRight,
+  },
+}
+
+TURN_DESIRES = {
+  TurnDirection.none: log.Desire.none,
+  TurnDirection.turnLeft: log.Desire.turnLeft,
+  TurnDirection.turnRight: log.Desire.turnRight,
+}
