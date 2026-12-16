@@ -188,6 +188,12 @@ function agnos_init {
     if "$AGNOS_PY" --verify "$MANIFEST"; then
       sudo reboot
     fi
+    # Kans: updater는 실행할 때 /data/tmp 아래에 압축을 푼다. 폴더가 없거나 쓰기 권한이 없으면
+    # 시작하지 못하고 로고 화면에서 무한 반복하므로 먼저 준비한다
+    sudo mkdir -p /data/tmp
+    sudo chown "$(id -u):$(id -g)" /data/tmp
+    sudo chmod 755 /data/tmp
+    rm -rf /data/tmp/agnos-apps_*
     while true; do
       "$DIR/openpilot/common/hardware/comma/updater" "$AGNOS_PY" "$MANIFEST"
     done
