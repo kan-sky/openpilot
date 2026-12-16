@@ -260,7 +260,8 @@ typedef enum {
 
 typedef enum {
   GM_ASCM,
-  GM_CAM
+  GM_CAM,
+  GM_SDGM
 } GmHardware;
 
 typedef enum {HONDA_NIDEC, HONDA_BOSCH} HondaHw;
@@ -322,6 +323,46 @@ typedef struct {
 
   RxStatus rx_status[MAX_RX_CHECKS];  // dynamic state of current_safety_config.rx_checks
 
+  bool gm_prev_apply;  // 2CB apply 상승 에지 판정용 (AOL 권한 부여)
+
+  // GM 오토홀드 (크루즈 해제 정지 유지용 마찰 브레이크 허용 판정)
+  bool gm_hold_seen[7];
+  uint32_t gm_hold_us[7];
+  bool gm_hold_brake_unavailable;
+  bool gm_hold_main;
+  bool gm_hold_forward;
+  bool gm_hold_gas;
+  bool gm_hold_brake;
+  bool gm_hold_regen;
+  bool gm_hold_stopped;
+  bool gm_hold_armed;
+  bool gm_hold_moving;
+  uint8_t gm_hold_acc;
+  uint32_t gm_hold_drive_us;
+  uint32_t gm_hold_regen_release_us;
+  bool gm_hold_regen_released;
+  bool gm_hold_counter_seen;
+  uint8_t gm_hold_counter;
+
+  // GM 순정 CC 버튼 롱 (0x1E1 SET/RES/CANCEL 송신 허용 판정)
+  bool gm_cc_seen[8];
+  uint32_t gm_cc_us[8];
+  bool gm_cc_main;
+  bool gm_cc_active;
+  bool gm_cc_forward;
+  bool gm_cc_speed;
+  bool gm_cc_neutral;
+  bool gm_cc_credit;
+  uint8_t gm_cc_counter;
+  bool gm_cc_tx_seen;
+  uint32_t gm_cc_tx_us;
+  bool gm_cc_cancel_seen;
+  uint32_t gm_cc_cancel_us;
+  uint32_t gm_cc_stock_speed;
+  uint32_t gm_cc_wheel_sum;
+  bool gm_cc_gas_set_seen;
+  uint32_t gm_cc_gas_set_us;
+
   uint32_t honda_brake;
   bool honda_brake_switch_prev;
   bool honda_fwd_brake;
@@ -355,6 +396,18 @@ typedef struct {
   GmHardware gm_hw;
   const LongitudinalLimits *gm_long_limits;
   bool gm_pcm_cruise;
+  bool gm_cam_long;
+  bool gm_has_acc;
+  bool gm_pedal_long;
+  bool gm_force_ascm;
+  bool gm_force_brake_c9;
+  bool gm_ev;
+  bool gm_auto_hold;
+  bool gm_hold_alt_brake;
+  bool gm_hold_has_regen;
+  uint8_t gm_hold_tx_bus;
+  bool gm_cc_long;
+  bool enable_gas_interceptor;
 
   bool honda_alt_brake_msg;
   bool honda_bosch_long;

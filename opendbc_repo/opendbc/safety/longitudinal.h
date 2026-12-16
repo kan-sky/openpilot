@@ -30,4 +30,8 @@ static bool longitudinal_brake_checks(int desired_brake, const LongitudinalLimit
   return inactive_brake_violation || brake_limit_violation;
 }
 
+static bool longitudinal_interceptor_checks(const CANPacket_t *msg) {
+  return (!get_longitudinal_allowed() || safety.brake_pressed_prev) && ((msg->data[0] != 0U) || (msg->data[1] != 0U));
+}
+
 #endif  // SAFETY_LONGITUDINAL_H

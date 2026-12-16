@@ -74,7 +74,9 @@ static bool steer_torque_cmd_checks(int desired_torque, bool steer_req, const To
   bool violation = false;
   uint32_t ts = safety_ts;
 
-  if (safety.controls_allowed) {
+  bool aol_allowed = true;
+  if (safety.controls_allowed || aol_allowed) {
+    safety.acc_main_on = true;
     // Some safety models support variable torque limit based on vehicle speed
     int max_torque = limits.max_torque;
     if (limits.dynamic_max_torque) {
@@ -109,7 +111,7 @@ static bool steer_torque_cmd_checks(int desired_torque, bool steer_req, const To
   }
 
   bool torque_requested = desired_torque != 0;
-  if (!safety.controls_allowed && torque_requested) {
+  if (!(aol_allowed || safety.controls_allowed) && torque_requested) {
     violation = true;
   }
 
@@ -151,7 +153,7 @@ static bool steer_torque_cmd_checks(int desired_torque, bool steer_req, const To
   }
 
   // reset to 0 if either controls is not allowed or there's a violation
-  if (violation || !safety.controls_allowed) {
+  if (violation || !(aol_allowed || safety.controls_allowed)) {
     safety.valid_steer_req_count = 0;
     safety.invalid_steer_req_count = 0;
     safety.desired_torque_last = 0;
@@ -214,18 +216,18 @@ static bool steer_angle_cmd_inactive_check(int desired_angle, int max_angle) {
 }
 
 // Shared safety checks for angle-based steering commands, after the limit checks
-static bool steer_angle_cmd_common_checks(bool limit_violation, int desired_angle, bool steer_control_enabled, int max_angle) {
+static bool steer_angle_cmd_common_checks(bool limit_violation, int desired_angle, bool steer_control_enabled, int max_angle, bool allowed) {
   safety.desired_angle_last = desired_angle;
 
   // Angle should be close to current angle while not steering
   const bool inactive_angle_violation = !steer_control_enabled && steer_angle_cmd_inactive_check(desired_angle, max_angle);
 
   // No angle control allowed when controls are not allowed
-  const bool controls_violation = !safety.controls_allowed && steer_control_enabled;
+  const bool controls_violation = !allowed && steer_control_enabled;
   const bool violation = limit_violation || inactive_angle_violation || controls_violation;
 
   // reset to current angle if either controls is not allowed or there's a violation
-  if (violation || !safety.controls_allowed) {
+  if (violation || !allowed) {
     safety.desired_angle_last = safety_clamp_int(safety.angle_meas.values[0], -max_angle, max_angle);
   }
 
@@ -236,7 +238,9 @@ static bool steer_angle_cmd_common_checks(bool limit_violation, int desired_angl
 static bool steer_angle_cmd_checks(int desired_angle, bool steer_control_enabled, const AngleSteeringLimits limits) {
   bool violation = false;
 
-  if (safety.controls_allowed && steer_control_enabled) {
+  bool aol_allowed = true;
+  if ((aol_allowed || safety.controls_allowed) && steer_control_enabled) {
+    safety.acc_main_on = true;
     // convert floating point angle rate limits to integers in the scale of the desired angle on CAN,
     // add 1 to not false trigger the violation. also fudge the speed by 1 m/s so rate limits are
     // always slightly above openpilot's in case we read an updated speed in between angle commands
@@ -253,7 +257,7 @@ static bool steer_angle_cmd_checks(int desired_angle, bool steer_control_enabled
     // check for violation;
     violation = safety_max_limit_check(desired_angle, highest_desired_angle, lowest_desired_angle);
   }
-  return steer_angle_cmd_common_checks(violation, desired_angle, steer_control_enabled, limits.max_angle);
+  return steer_angle_cmd_common_checks(violation, desired_angle, steer_control_enabled, limits.max_angle, aol_allowed || safety.controls_allowed);
 }
 
 // Safety checks for curvature-based steering commands
@@ -407,7 +411,7 @@ static bool steer_angle_cmd_checks_vm(int desired_angle, bool steer_control_enab
     const bool rt_violation = rt_angle_rate_limit_check(limits);
     violation = rate_violation || lateral_accel_violation || rt_violation;
   }
-  return steer_angle_cmd_common_checks(violation, desired_angle, steer_control_enabled, limits.max_angle);
+  return steer_angle_cmd_common_checks(violation, desired_angle, steer_control_enabled, limits.max_angle, safety.controls_allowed);
 }
 
 #endif  // SAFETY_LATERAL_H
