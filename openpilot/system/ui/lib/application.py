@@ -1,4 +1,5 @@
 import atexit
+import datetime
 import math
 import os
 import queue
@@ -20,6 +21,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.hardware import HARDWARE, PC
 from openpilot.system.ui.lib.multilang import FONT_FALLBACK_LANGUAGES, TRANSLATIONS_DIR, multilang
 from openpilot.common.realtime import Ratekeeper
+from openpilot.common.params import Params
 
 if TYPE_CHECKING:
   from openpilot.system.ui.widgets import Widget
@@ -64,11 +66,13 @@ DEFAULT_TEXT_COLOR = rl.Color(255, 255, 255, int(255 * 0.9))
 
 # Qt draws fonts accounting for ascent/descent differently, so compensate to match old styles
 # The real scales for the fonts below range from 1.212 to 1.266
-FONT_SCALE = 1.242 if BIG_UI else 1.16
+# Kans:
+lang = Params().get("LanguageSetting") or "en"
+FONT_SCALE = (1.242 if BIG_UI else 1.16) * (0.9 if lang == "ko" else 1.0)
 
 ASSETS_DIR = files("openpilot.selfdrive").joinpath("assets")
 FONT_DIR = ASSETS_DIR.joinpath("fonts")
-EXTRA_FONT_CHARS = "–‑✓×°§•X⚙✕◀▶✔⌫⇧␣○●↳çêüñ–‑✓×°§•€£¥"
+EXTRA_FONT_CHARS = "–‑✓×°§•X⚙✕◀▶✔⌫⇧␣○●↳çêüñ–‑✓×°§•€£¥↑↓←→↖↗↘↙±÷℃℉✔✕✖■□◆◇…“”‘’"
 NOTO_FONTS = {
   "ja": "NotoSansCJKjp-Regular.otf",
   "ko": "NotoSansCJKkr-Regular.otf",
@@ -76,6 +80,7 @@ NOTO_FONTS = {
   "zh-CHS": "NotoSansCJKsc-Regular.otf",
   "zh-CHT": "NotoSansCJKtc-Regular.otf",
 }
+KR_FONTS = {"NanumGothicBold"}
 
 
 class FontWeight(StrEnum):
@@ -84,11 +89,12 @@ class FontWeight(StrEnum):
   BOLD = "Inter-Bold.ttf"
   SEMI_BOLD = "Inter-SemiBold.ttf"
   UNIFONT = "unifont.otf"
+  KR_BOLD = "NanumGothicBold.ttf"
 
   # Small UI fonts
   DISPLAY_REGULAR = "Inter-Regular.ttf"
   ROMAN = "Inter-Regular.ttf"
-  DISPLAY = "Inter-Bold.ttf"
+  DISPLAY = "NanumGothicBold.ttf" # "Inter-Bold.ttf"
 
 
 class TextAlignment(IntEnum):
@@ -238,6 +244,15 @@ class GuiApplication:
     self._render_profiler = None
     self._render_profile_start_time = None
 
+    # 화면 녹화(ScreenRecord): 3프레임마다 한 장씩, 60초마다 새 파일
+    self._record_enabled = False
+    self._record_dir = Path("/data/media/0/videos")
+    self._record_max_sec = 60
+    self._record_every_n = 3
+    self._record_t0 = 0.0
+    self._record_start_t = 0.0
+    self._record_frame_idx = 0
+
   @property
   def frame(self):
     return self._frame
@@ -374,6 +389,89 @@ class GuiApplication:
         continue
       except Exception:
         break
+
+  def _new_record_path(self) -> Path:
+    self._record_dir.mkdir(parents=True, exist_ok=True)
+    return self._record_dir / (datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + ".mp4")
+
+  def _init_record_ffmpeg(self, out_path: Path):
+    fps = self._target_fps if self._target_fps > 0 else _DEFAULT_FPS
+    # ffmpeg에는 n프레임마다 한 장만 들어가므로 입력 fps도 그만큼 낮춰야 재생 속도가 맞다
+    capture_fps = fps / max(1, self._record_every_n)
+    ffmpeg_args = [
+      'ffmpeg',
+      '-v', 'warning',
+      '-nostats',
+      '-f', 'rawvideo',
+      '-pix_fmt', 'rgba',
+      '-s', 'x'.join(map(str, rl.cpu.screen().shape[1::-1])),
+      '-r', f"{capture_fps:g}",
+      '-i', 'pipe:0',
+      '-vf', 'vflip,format=yuv420p',
+      '-c:v', 'libx264',
+      '-preset', 'ultrafast',
+      '-crf', '23',
+      '-y',
+      '-f', 'mp4',
+      str(out_path),
+    ]
+    self._ffmpeg_proc = subprocess.Popen(ffmpeg_args, stdin=subprocess.PIPE)
+    self._ffmpeg_queue = queue.Queue(maxsize=8)  # 메모리 사용을 줄이기 위해 작은 버퍼
+    self._ffmpeg_stop_event = threading.Event()
+    self._ffmpeg_thread = threading.Thread(target=self._ffmpeg_writer_thread, daemon=True)
+    self._ffmpeg_thread.start()
+
+  def start_recording(self):
+    # RECORD 환경변수 녹화와 ffmpeg 자원을 같이 쓰므로 동시에 켜지 않는다
+    if self._record_enabled or RECORD:
+      return
+    try:
+      out_path = self._new_record_path()
+      self._init_record_ffmpeg(out_path)
+    except Exception:
+      cloudlog.exception("screen record start failed")
+      self.close_ffmpeg()
+      return
+    self._record_enabled = True
+    self._record_frame_idx = 0
+    self._record_t0 = time.monotonic()
+    if self._record_start_t == 0.0:
+      self._record_start_t = self._record_t0
+    cloudlog.info(f"[REC] start -> {out_path}")
+
+  def stop_recording(self):
+    if not self._record_enabled:
+      return
+    self._record_enabled = False
+    self._record_start_t = 0.0
+    self.close_ffmpeg()
+    cloudlog.info("[REC] stop")
+
+  def toggle_recording(self):
+    if self._record_enabled:
+      self.stop_recording()
+    else:
+      self.start_recording()
+
+  def is_recording(self) -> bool:
+    return self._record_enabled
+
+  def recording_elapsed(self) -> float:
+    # 파일이 60초마다 바뀌어도 녹화를 켠 시점부터의 시간
+    return time.monotonic() - self._record_start_t if self._record_enabled else 0.0
+
+  def _record_frame(self):
+    self._record_frame_idx += 1
+    if self._record_frame_idx % self._record_every_n == 0 and self._ffmpeg_queue is not None and not self._ffmpeg_queue.full():
+      self._ffmpeg_queue.put_nowait(rl.cpu.screen().tobytes())
+
+    if time.monotonic() - self._record_t0 >= self._record_max_sec:
+      # 파일 교체: 시작 시각은 유지
+      start_t = self._record_start_t
+      self.stop_recording()
+      self.start_recording()
+      if self._record_enabled:
+        self._record_start_t = start_t
 
   def push_widget(self, widget: "Widget"):
     if widget in self._nav_stack:
@@ -530,18 +628,30 @@ class GuiApplication:
       # Signal thread to stop, send sentinel, then wait for it to drain
       assert self._ffmpeg_stop_event is not None and self._ffmpeg_queue is not None
       self._ffmpeg_stop_event.set()
-      self._ffmpeg_queue.put(None)
+      try:
+        self._ffmpeg_queue.put(None, timeout=1.0)
+      except queue.Full:
+        pass
       self._ffmpeg_thread.join(timeout=30)
 
     if self._ffmpeg_proc is not None:
       assert self._ffmpeg_proc.stdin is not None
-      self._ffmpeg_proc.stdin.flush()
-      self._ffmpeg_proc.stdin.close()
+      try:
+        self._ffmpeg_proc.stdin.flush()
+        self._ffmpeg_proc.stdin.close()
+      except Exception:
+        pass
       try:
         self._ffmpeg_proc.wait(timeout=30)
       except subprocess.TimeoutExpired:
         self._ffmpeg_proc.terminate()
         self._ffmpeg_proc.wait()
+
+    # 화면 녹화는 여러 번 켜고 끄므로 다음 시작을 위해 비운다
+    self._ffmpeg_proc = None
+    self._ffmpeg_queue = None
+    self._ffmpeg_thread = None
+    self._ffmpeg_stop_event = None
 
   def close(self):
     if not rl.is_window_ready():
@@ -633,6 +743,8 @@ class GuiApplication:
 
         if RECORD and self._ffmpeg_queue is not None:
           self._ffmpeg_queue.put(rl.cpu.screen().tobytes())  # Async write via background thread
+        elif self._record_enabled:
+          self._record_frame()
 
         if BURN_IN_MODE:
           screen = rl.cpu.screen()
@@ -670,7 +782,7 @@ class GuiApplication:
       chars.update(TRANSLATIONS_DIR.joinpath(f"app_{language}.po").read_text(encoding="utf-8"))
       codepoints = sorted(map(ord, chars))
       with as_file(FONT_DIR) as fspath:
-        font = rl.load_font_ex((fspath / NOTO_FONTS[language]).as_posix(), 48,
+        font = rl.load_font_ex((fspath / NOTO_FONTS.get(language, NOTO_FONTS["ko"])).as_posix(), 48,
                                codepoints, len(codepoints))
       rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
       self._fallback_fonts[language] = font
@@ -696,7 +808,8 @@ class GuiApplication:
     for font_weight_file in FontWeight:
       with as_file(FONT_DIR) as fspath:
         unifont = font_weight_file == FontWeight.UNIFONT
-        codepoints = sorted(map(ord, unifont_chars if unifont else base_chars))
+        kr_font = Path(font_weight_file).stem in KR_FONTS
+        codepoints = sorted(map(ord, unifont_chars if (unifont or kr_font) else base_chars))
         font = rl.load_font_ex((fspath / font_weight_file).as_posix(), 16 if unifont else 200,
                                codepoints, len(codepoints))
         if font_weight_file != FontWeight.UNIFONT:
