@@ -135,7 +135,9 @@ class CarInterface(CarInterfaceBase):
       ret.minSteerSpeed = 7.0 * CV.MPH_TO_MS
 
       # Tuning
-      ret.longitudinalTuning.kiV = [2.4, 1.5]
+      # Kans: 저속 적분값 2.4는 브레이크 지연(0.4~0.5초)과 맞물려 정지직전 감속/가속을 2~3회 반복하므로 사용하지 않는다
+      # 감속 중 양(+) 적분 해제/출력 제한(gm/longitudinal.py)과 함께 쓰는 값
+      ret.longitudinalTuning.kiV = [0.5, 0.5]
 
     # These cars have been put into dashcam only due to both a lack of users and test coverage.
     # These cars likely still work fine. Once a user confirms each car works and a test route is
@@ -160,6 +162,13 @@ class CarInterface(CarInterfaceBase):
       ret.lateralTuning.pid.kf = 1.  # get_steer_feedforward_volt()
       ret.steerActuatorDelay = 0.2
       ret.minSteerSpeed = 6.7 * CV.MPH_TO_MS
+      # Kans: 오토리쥼 - starting 상태로 출발, RES/가스펄스는 auto_resume.py
+      ret.autoResumeSng = True
+      ret.startingState = True
+      ret.vEgoStarting = 0.35  # 출발상태로 판단하는 속도(값이 클수록 더 높은 속도까지 내주어서 출발가속이 강해질 수 있음)
+      ret.startAccel = 1.9
+      # Kans: 정지 직후 정지유지 감속(StoppingAccel)까지 끌어내리는 속도 (m/s^2/s)
+      ret.stoppingDecelRate = 3.0
 
     elif candidate == CAR.GMC_ACADIA:
       ret.minEnableSpeed = -1.  # engage speed is decided by pcm

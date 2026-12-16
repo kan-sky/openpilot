@@ -36,6 +36,12 @@ class CarState(CarStateBase):
     self.pt_lka_steering_cmd_counter = 0
     self.cam_lka_steering_cmd_counter = 0
     self.buttons_counter = 0
+    self.buttons_frame_fresh = False
+
+    # Kans: autoHold
+    self.autoHold = True
+    self.autoHoldActive = False
+    self.autoHoldActivated = False
 
     self.distance_button = 0
     self.lfa_button = None  # Kans: 현대 LFA 버튼과 같은 역할 (GM DBC: ASCMSteeringButton.LKAButton, 토글 상태값)
@@ -43,6 +49,8 @@ class CarState(CarStateBase):
     # Kans: accFault delay
     self.startup_time = time.monotonic()
     self._acc_faulted_last = False
+    # ECM이 SET 요청을 받아들였는지 (0x1C4 byte1 bit4). 오토크루즈 진입 후 0.5초 안에 안 켜지면 ECM이 FAULTED로 전환
+    self.cruise_set_accepted = False
 
     # Kans: 외부 GMLAN 브리지가 bus 1로 10 Hz 재전송하는 사이드미러 BSM. 마지막 수신 후 지난 프레임 수
     self.bsm_bridge_age = BSM_BRIDGE_TIMEOUT_FRAMES
@@ -70,6 +78,8 @@ class CarState(CarStateBase):
     self.distance_button = pt_cp.vl["ASCMSteeringButton"]["DistanceButton"]
     self.lfa_button = pt_cp.vl["ASCMSteeringButton"]["LKAButton"]  # Kans: LKA 버튼 → 캐럿 LFA 버튼으로 사용
     self.buttons_counter = pt_cp.vl["ASCMSteeringButton"]["RollingCounter"]
+    # 이번 주기에 BCM 버튼 프레임(0x1E1, 약 30ms 주기)이 새로 들어왔는지. 직후에 보낸 버튼만 다음 BCM 프레임에 덮이지 않는다
+    self.buttons_frame_fresh = len(pt_cp.vl_all["ASCMSteeringButton"]["RollingCounter"]) > 0
     self.pscm_status = copy.copy(pt_cp.vl["PSCMStatus"])
 
     # Variables used for avoiding LKAS faults
@@ -163,6 +173,7 @@ class CarState(CarStateBase):
     startup_fault_ignore = (time.monotonic() - self.startup_time) < 60.0
     ret.accFaulted = ((cruise_faulted and not startup_fault_ignore) or friction_brake_unavailable)
     self._acc_faulted_last = ret.accFaulted
+    self.cruise_set_accepted = pt_cp.vl["AcceleratorPedal2"]["CruiseSetAccepted"] == 1
 
     ret.cruiseState.enabled = pt_cp.vl["AcceleratorPedal2"]["CruiseState"] != AccState.OFF
     ret.cruiseState.standstill = pt_cp.vl["AcceleratorPedal2"]["CruiseState"] == AccState.STANDSTILL
