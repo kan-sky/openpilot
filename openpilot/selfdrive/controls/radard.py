@@ -993,7 +993,8 @@ class RadarD:
 
 # fuses camera and radar data for best lead detection
 def main() -> None:
-  config_realtime_process(5, Priority.CTRL_LOW)
+  # Kans: UI(코어 5)가 전체화면 알림으로 바쁠 때 밀리지 않도록 camerad만 있는 코어 6에서 실행
+  config_realtime_process(6, Priority.CTRL_LOW)
 
   # wait for stats about the car to come in from controls
   cloudlog.info("radard is waiting for CarParams")

@@ -10,7 +10,8 @@ from openpilot.selfdrive.carrot.carrot_functions import CarrotPlanner
 
 
 def main():
-  config_realtime_process(5, Priority.CTRL_LOW)
+  # Kans: UI(코어 5)가 전체화면 알림으로 바쁠 때 밀리지 않도록 camerad만 있는 코어 6에서 실행
+  config_realtime_process(6, Priority.CTRL_LOW)
 
   cloudlog.info("plannerd is waiting for CarParams")
   params = Params()
