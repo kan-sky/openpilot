@@ -5,6 +5,7 @@ from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.gm.values import DBC, CanBus, AccState, CruiseButtons, STEER_THRESHOLD, SDGM_CAR, ALT_ACCS, GMFlags, GMSafetyFlags, EV_CAR
+from opendbc.car.gm.ordinary_cc import PhysicalObservation
 
 ButtonType = structs.CarState.ButtonEvent.Type
 TransmissionType = structs.CarParams.TransmissionType
@@ -62,8 +63,16 @@ class CarState(CarStateBase):
     # Kans: 외부 GMLAN 브리지가 bus 1로 10 Hz 재전송하는 사이드미러 BSM. 마지막 수신 후 지난 프레임 수
     self.bsm_bridge_age = BSM_BRIDGE_TIMEOUT_FRAMES
 
+    # 순정 CC 버튼 롱: 실제 BCM 중립 버튼 프레임 1개당 버튼 1회 송신 크레딧 (safety gm_cc_credit과 같은 규칙)
+    self.cc_long = bool(CP.flags & GMFlags.CC_LONG)
+    self.cc_button_counter = None
+    self.cc_button_source_ns = 0
+    self.cc_button_credit_ns = 0
+    self.cc_physical = None
+
   def update_button_enable(self, buttonEvents: list[structs.CarState.ButtonEvent]):
-    if not self.CP.pcmCruise:
+    # 순정 CC 차량은 버튼이 아니라 순정 크루즈 상태(ECMCruiseControl)로 체결
+    if not self.CP.pcmCruise and not self.cc_long:
       for b in buttonEvents:
         # The ECM allows enabling on falling edge of set, but only rising edge of resume
         if (b.type == ButtonType.accelCruise and b.pressed) or \
@@ -88,6 +97,9 @@ class CarState(CarStateBase):
     # 이번 주기에 BCM 버튼 프레임(0x1E1, 약 30ms 주기)이 새로 들어왔는지. 직후에 보낸 버튼만 다음 BCM 프레임에 덮이지 않는다
     self.buttons_frame_fresh = len(pt_cp.vl_all["ASCMSteeringButton"]["RollingCounter"]) > 0
     self.pscm_status = copy.copy(pt_cp.vl["PSCMStatus"])
+
+    if self.cc_long:
+      self.update_cc_observation(pt_cp)
 
     # Variables used for avoiding LKAS faults
     self.loopback_lka_steering_cmd_updated = len(loopback_cp.vl_all["ASCMLKASteeringCmd"]["RollingCounter"]) > 0
@@ -203,6 +215,13 @@ class CarState(CarStateBase):
 
     ret.cruiseState.enabled = pt_cp.vl["AcceleratorPedal2"]["CruiseState"] != AccState.OFF
     ret.cruiseState.standstill = pt_cp.vl["AcceleratorPedal2"]["CruiseState"] == AccState.STANDSTILL
+    if self.cc_long:
+      # 순정 CC: AcceleratorPedal2 CruiseState는 ACC 상태라 쓰지 않고 ECMCruiseControl(0x3D1)을 사용
+      ret.accFaulted = False
+      ret.cruiseState.enabled = pt_cp.vl["ECMCruiseControl"]["CruiseActive"] != 0
+      ret.cruiseState.standstill = False
+      ret.cruiseState.speed = pt_cp.vl["ECMCruiseControl"]["CruiseSetSpeed"] * CV.KPH_TO_MS
+      ret.cruiseState.nonAdaptive = False
     if self.CP.networkLocation == NetworkLocation.fwdCamera:
       if self.CP.carFingerprint not in ALT_ACCS:
         ret.cruiseState.speed = cam_cp.vl["ASCMActiveCruiseControlStatus"]["ACCSpeedSetpoint"] * CV.KPH_TO_MS
@@ -269,6 +288,35 @@ class CarState(CarStateBase):
 
     return ret
 
+  def update_cc_observation(self, pt_cp):
+    button = pt_cp.vl["ASCMSteeringButton"]
+    button_ns = pt_cp.ts_nanos["ASCMSteeringButton"]["RollingCounter"]
+    counter = int(button["RollingCounter"])
+    neutral = bool(button["ACCButtons"] == CruiseButtons.UNPRESS and button["ACCAlwaysOne"] == 1 and
+                   button["DistanceButton"] == 0 and button["LKAButton"] == 0 and button["DriveModeButton"] == 0)
+    if button_ns != self.cc_button_source_ns:
+      first = self.cc_button_counter is None
+      timely = 0 < button_ns - self.cc_button_source_ns <= 100_000_000
+      forward = not first and counter == (self.cc_button_counter + 1) % 4
+      duplicate = not first and counter == self.cc_button_counter
+      if neutral and (first or (timely and forward)):
+        self.cc_button_credit_ns = button_ns
+      elif not neutral or not timely or not duplicate:
+        self.cc_button_credit_ns = 0
+      # 같은 카운터가 반복되면 이미 쓴 크레딧을 다시 채우지 않는다
+      self.cc_button_counter, self.cc_button_source_ns = counter, button_ns
+    source_ns = (
+      pt_cp.ts_nanos["ECMCruiseControl"]["CruiseActive"],
+      pt_cp.ts_nanos["ASCMSteeringButton"]["RollingCounter"],
+      pt_cp.ts_nanos["ECMEngineStatus"]["CruiseMainOn"],
+      pt_cp.ts_nanos["ECMAcceleratorPos"]["BrakePedalPos"],
+      pt_cp.ts_nanos["ECMPRDNL2"]["PRNDL2"],
+      pt_cp.ts_nanos["AcceleratorPedal2"]["AcceleratorPedal2"])
+    self.cc_physical = PhysicalObservation(
+      pt_cp.ts_nanos["EBCMWheelSpdRear"]["RLWheelSpd"], source_ns, neutral,
+      bool(pt_cp.vl["EBCMWheelSpdRear"]["RLWheelDir"] == 1 and pt_cp.vl["EBCMWheelSpdRear"]["RRWheelDir"] == 1),
+      self.cc_button_credit_ns)
+
   @staticmethod
   def get_can_parsers(CP):
     # Kans: TPMS 는 1 Hz 이고 없는 차량도 있어서 수신 여부로 CAN 오류를 내지 않는다
@@ -278,6 +326,12 @@ class CarState(CarStateBase):
     if CP.networkLocation == NetworkLocation.fwdCamera:
       pt_messages += [
         ("ASCMLKASteeringCmd", float('nan')),
+      ]
+    if CP.flags & GMFlags.CC_LONG:
+      # 순정 CC 버튼 롱: 소스 수신시각을 첫 프레임부터 추적 (safety 소스와 같은 메시지)
+      pt_messages += [
+        ("ECMCruiseControl", 10), ("ASCMSteeringButton", 33), ("ECMAcceleratorPos", 80),
+        ("ECMPRDNL2", 10), ("AcceleratorPedal2", 33), ("ECMEngineStatus", 100), ("EBCMWheelSpdRear", 20),
       ]
 
     loopback_messages = [

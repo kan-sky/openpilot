@@ -3,7 +3,7 @@
 import numpy as np
 
 from opendbc.car import structs
-from opendbc.car.gm.values import CAR
+from opendbc.car.gm.values import CAR, GMFlags
 
 NetworkLocation = structs.CarParams.NetworkLocation
 
@@ -44,8 +44,31 @@ class GMVoltLongitudinalPolicy:
     return output
 
 
+class GMCcLongitudinalPolicy:
+  # 순정 CC 버튼 롱: PID 출력이 버튼 목표속도(속도 + 3초 가속)로 쓰인다. 속도별 kp 사용
+  def __init__(self, malibu: bool):
+    self.kp = ((10.7, 10.8, 28.0), (0.0, 20.0, 20.0) if malibu else (0.0, 5.0, 2.0))
+
+  def stopping_output(self, output: float, target: float, should_stop: bool, cs) -> float:
+    return _moving_stop_target_follow(output, target, should_stop, cs)
+
+  def prepare_pid(self, pid, target: float, error: float, speed: float, *, should_stop: bool = False,
+                  has_lead: bool | None = None) -> None:
+    # 감속 요청인데 양(+) 적분값이 남아 있으면 오차 크기만큼 덜어냄
+    if pid.i > 0.0 and target < -0.05 and error < -0.25 and not (speed <= 0.35 and target > -0.40):
+      pid.i *= _interp(abs(error), (0.25, 0.75, 1.5), (0.55, 0.25, 0.0))
+
+  def shape_output(self, output: float, target: float, error: float, speed: float) -> float:
+    # 감속 요청 중에는 양(+) 출력을 0~0.05로 제한
+    if output > 0.0 and target < -0.10 and error < -0.35 and not (speed <= 0.35 and target > -0.40):
+      return min(output, _interp(target, (-1.5, -0.6, -0.1), (0.0, 0.0, 0.05)))
+    return output
+
+
 def long_policy_for(CP):
   if (CP.brand == 'gm' and CP.carFingerprint == CAR.CHEVROLET_VOLT and CP.openpilotLongitudinalControl and
       CP.networkLocation == NetworkLocation.gateway):
     return GMVoltLongitudinalPolicy()
+  if CP.brand == 'gm' and CP.openpilotLongitudinalControl and CP.flags & GMFlags.CC_LONG:
+    return GMCcLongitudinalPolicy(CP.carFingerprint == CAR.CHEVROLET_MALIBU_CC)
   return None

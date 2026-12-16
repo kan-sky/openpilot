@@ -1,3 +1,4 @@
+import math
 import numpy as np
 from openpilot.common.params import Params
 from opendbc.can import CANPacker
@@ -8,10 +9,12 @@ from opendbc.car.gm import gmcan
 from opendbc.car.gm.auto_resume import GMAutoResume
 from opendbc.car.gm.auto_hold import GMAutoHold
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.gm.values import DBC, CanBus, CarControllerParams, CruiseButtons, EV_CAR
+from opendbc.car.gm.ordinary_cc import ButtonCadence, PhysicalObservation, button_request as cc_button_request
+from opendbc.car.gm.values import CAR, DBC, CanBus, CarControllerParams, CruiseButtons, EV_CAR, GMFlags
 from opendbc.car.interfaces import CarControllerBase
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
+GearShifter = structs.CarState.GearShifter
 NetworkLocation = structs.CarParams.NetworkLocation
 LongCtrlState = structs.CarControl.Actuators.LongControlState
 
@@ -75,6 +78,16 @@ class CarController(CarControllerBase):
     self.auto_hold = GMAutoHold()  # Kans hook: 오토홀드 모듈
     self.btn_rc_pt = -1
     self.btn_rc_cam = -1
+
+    # 순정 CC 버튼 롱 상태
+    self.cc_long = bool(self.CP.flags & GMFlags.CC_LONG)
+    self.cc_cadence = ButtonCadence(self.CP.carFingerprint == CAR.CADILLAC_XT4_CC)
+    self.cc_metric = False
+    self.cc_prev_enabled = False
+    self.cc_cancel_pending = False
+    self.cc_last_cancel_frame = 0
+    self.cc_consumed_source_ns = 0
+    self.apply_speed = 0
 
     self.packer_pt = CANPacker(DBC[self.CP.carFingerprint][Bus.pt])
     self.packer_obj = CANPacker(DBC[self.CP.carFingerprint][Bus.radar])
@@ -147,7 +160,11 @@ class CarController(CarControllerBase):
       idx = self.lka_steering_cmd_counter % 4
       can_sends.append(gmcan.create_steering_control(self.packer_pt, CanBus.POWERTRAIN, apply_torque, idx, CC.latActive))
 
-    if self.CP.openpilotLongitudinalControl:
+    if self.cc_long:
+      # 순정 CC: 가스/브레이크 없이 0x1E1 버튼으로 순정 크루즈 설정속도를 조절
+      self.update_cc_buttons(CC, CS, now_nanos, hud_v_cruise, can_sends)
+
+    elif self.CP.openpilotLongitudinalControl:
       # Kans hook: 오토홀드 브레이크 조건은 매 프레임 추적 (리젠패들 짧은 조작도 safety와 같게 반영)
       self.auto_hold.update_brake(CC, CS, now_nanos, self.apply_brake)
 
@@ -271,6 +288,66 @@ class CarController(CarControllerBase):
 
     self.frame += 1
     return new_actuators, can_sends
+
+  def update_cc_buttons(self, CC, CS, now_nanos, hud_v_cruise, can_sends):
+    # 버튼 1회 송신에 실제 BCM 중립 프레임 1개(크레딧)를 소모. 카운터는 관측값 + 1 (safety와 같은 규칙)
+    physical = CS.cc_physical
+    observed = isinstance(physical, PhysicalObservation)
+    cruise = CS.out.cruiseState
+    forward_gear = CS.out.gearShifter in (GearShifter.drive, GearShifter.low)
+    credit_ns = physical.button_credit_ns if observed else 0
+    credit_ready = credit_ns > 0 and credit_ns != self.cc_consumed_source_ns
+
+    # 오파 해제 순간 순정 CC가 켜져 있으면 CANCEL로 같이 끈다
+    if self.cc_prev_enabled and not CC.enabled and cruise.enabled:
+      self.cc_cancel_pending = True
+    if CC.enabled or not cruise.enabled or not cruise.available:
+      self.cc_cancel_pending = False
+    self.cc_prev_enabled = bool(CC.enabled)
+
+    cancel_ready = (observed and physical.sources_current(now_nanos) and physical.neutral_button and
+                    CS.out.canValid and not CS.out.canTimeout and cruise.available and cruise.enabled)
+    cancel_sent = False
+    if (self.cc_cancel_pending and cancel_ready and (self.frame - self.cc_last_cancel_frame) * DT_CTRL > .04 and
+        credit_ready and self.cc_cadence.can_send(self.frame, CruiseButtons.CANCEL)):
+      can_sends.append(gmcan.create_buttons(self.packer_pt, CanBus.POWERTRAIN, (CS.buttons_counter + 1) % 4, CruiseButtons.CANCEL))
+      self.cc_cadence.note_sent(self.frame, CruiseButtons.CANCEL)
+      self.cc_last_cancel_frame = self.frame
+      self.cc_consumed_source_ns = credit_ns
+      self.cc_cancel_pending = False
+      cancel_sent = True
+
+    ready = (observed and physical.current(now_nanos) and CS.out.canValid and not CS.out.canTimeout and
+             cruise.available and cruise.enabled and forward_gear and CS.out.vEgo >= self.CP.minEnableSpeed and
+             not CS.out.brakePressed and not CS.out.gasPressed and not CS.out.regenBraking)
+    # 가스로 순정 설정속도보다 빨리 달리는 중이면 SET으로 현재 속도를 새 설정속도로 (0.52초 간격)
+    gas_set_ready = (observed and physical.current(now_nanos) and CS.out.canValid and not CS.out.canTimeout and
+                     cruise.available and cruise.enabled and forward_gear and CS.out.vEgo >= self.CP.minEnableSpeed and
+                     CC.enabled and CS.out.gasPressed and not CS.out.brakePressed and not CS.out.regenBraking and
+                     self.frame % 52 == 0 and
+                     all(math.isfinite(value) for value in (cruise.speed, CS.out.vEgo, hud_v_cruise)) and
+                     cruise.speed < CS.out.vEgo < hud_v_cruise and credit_ready and
+                     self.cc_cadence.can_send(self.frame, CruiseButtons.DECEL_SET))
+    if cancel_sent:
+      pass
+    elif gas_set_ready:
+      can_sends.append(gmcan.create_buttons(self.packer_pt, CanBus.POWERTRAIN, (CS.buttons_counter + 1) % 4, CruiseButtons.DECEL_SET))
+      self.cc_cadence.note_sent(self.frame, CruiseButtons.DECEL_SET)
+      self.cc_consumed_source_ns = credit_ns
+    elif not ready or not CC.longActive:
+      self.cc_cadence.reset_burst()
+      self.cc_cadence.last_frame = self.frame
+    elif self.frame % 4 == 0 or self.CP.carFingerprint == CAR.CADILLAC_XT4_CC:
+      button, rate, self.apply_speed = cc_button_request(CS.out.vEgo, cruise.speed, CC.actuators.accel,
+                                                         self.CP.minEnableSpeed, self.cc_metric)
+      if credit_ready and self.cc_cadence.ready(self.frame, CS.buttons_counter, button, rate):
+        self.cc_consumed_source_ns = credit_ns
+        can_sends.append(gmcan.create_buttons(self.packer_pt, CanBus.POWERTRAIN, (CS.buttons_counter + 1) % 4, button))
+
+    # ASCM 자리 keepalive (0x409/0x40A, 전부 0)
+    keepalive_step = 100 if self.CP.carFingerprint == CAR.CHEVROLET_MALIBU_CC else 200
+    if self.frame % keepalive_step == 0:
+      can_sends += gmcan.create_adas_keepalive(CanBus.POWERTRAIN)
 
   # Kans: 버튼 송신 (첫 송신때만 BCM 카운터를 읽고 이후 자체 증가)
   def send_btn(self, CS, can_sends, cruise_btn, bus=None):

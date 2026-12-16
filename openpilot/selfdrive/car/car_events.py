@@ -4,6 +4,7 @@ from opendbc.car import DT_CTRL, structs
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.interfaces import MAX_CTRL_SPEED
 from opendbc.car.toyota.values import ToyotaFlags
+from opendbc.car.gm.values import GMFlags
 
 from openpilot.selfdrive.selfdrived.events import Events, ET
 
@@ -92,6 +93,12 @@ class CarEvents:
         events.add(EventName.belowEngageSpeed)
       if CS.cruiseState.standstill:
         events.add(EventName.resumeRequired)
+      # 순정 CC 차량: 순정 크루즈가 켜질 때 체결, 꺼질 때(브레이크/CANCEL/최저속도) 해제
+      if self.CP.flags & GMFlags.CC_LONG:
+        if CS.cruiseState.enabled and not CS_prev.cruiseState.enabled and not CS.blockPcmEnable:
+          events.add(EventName.pcmEnable)
+        elif not CS.cruiseState.enabled and CS_prev.cruiseState.enabled:
+          events.add(EventName.pcmDisable)
 
     elif self.CP.brand == 'volkswagen':
       if self.CP.openpilotLongitudinalControl:
@@ -202,7 +209,8 @@ class CarEvents:
         events.add(EventName.pcmDisable)
 
     # Kans: 오토크루즈 - cruise.py의 activateCruise로 오픈파일럿 체결/해제
-    if not self.CP.pcmCruise:
+    # 순정 CC 차량은 순정 크루즈를 켤 수 없으므로 제외 (체결은 순정 CC 상태로만)
+    if not self.CP.pcmCruise and not (self.CP.brand == 'gm' and self.CP.flags & GMFlags.CC_LONG):
       if CS.activateCruise > 0 and CS_prev.activateCruise <= 0:
         if not events.contains(ET.NO_ENTRY):
           events.add(EventName.buttonEnable)
