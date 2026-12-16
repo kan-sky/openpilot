@@ -53,8 +53,32 @@ MIN_LAT_CONTROL_SPEED = 0.3
 BIG_MODEL_TIMEOUT = 60
 
 
+# Kans: 조향 스무딩(LatSmoothSec) - 모델 1초 뒤 횡위치 불확실성(std) 기반 동적 스무딩
+# LatSmoothSec=0.08 기준: std 0.15까지 0.08 유지, 0.15~0.30에서 증가, 0.20초에서 고정
+def get_lat_smooth_seconds_dynamic(model_output: dict[str, np.ndarray],
+                                   base_lat_smooth_seconds: float) -> tuple[float, float, float]:
+  if base_lat_smooth_seconds <= 0.0:
+    return 0.0, 0.0, 0.0
+
+  try:
+    y_std_1s = float(model_output['plan_stds'][0, 10, Plan.POSITION, 1])
+  except Exception:
+    y_std_1s = 0.0
+
+  max_lat_smooth_seconds = 0.20
+  extra_max = max(0.0, max_lat_smooth_seconds - base_lat_smooth_seconds)
+
+  extra_smooth_seconds = float(np.interp(y_std_1s, [0.15, 0.30], [0.0, extra_max]))
+  extra_smooth_seconds = float(np.clip(extra_smooth_seconds, 0.0, extra_max))
+
+  dynamic_lat_smooth_seconds = float(np.clip(base_lat_smooth_seconds + extra_smooth_seconds, 0.0, max_lat_smooth_seconds))
+
+  return dynamic_lat_smooth_seconds, y_std_1s, extra_smooth_seconds
+
+
 def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.ModelDataV2.Action,
-                          lat_action_t: float, long_action_t: float, v_ego: float) -> log.ModelDataV2.Action:
+                          lat_action_t: float, long_action_t: float, v_ego: float,
+                          lat_smooth_seconds: float = LAT_SMOOTH_SECONDS) -> log.ModelDataV2.Action:
   if 'action' not in model_output:
     plan = model_output['plan'][0]
     desired_accel = get_accel_from_plan(plan[:,Plan.VELOCITY][:,0],
@@ -71,10 +95,24 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
     desired_curvature = model_output['action'][0,0] / (max(2.5, v_ego))**2
   stop = should_stop(v_ego, desired_accel)
   desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, LONG_SMOOTH_SECONDS)
+
+  applied_lat_smooth_seconds = 0.0
+  if lat_smooth_seconds > 0.0:
+    # Kans: 곡률별/속도별 스무딩 상한 (큰 곡률·저속일수록 짧게)
+    curve_smooth_max = float(np.interp(abs(desired_curvature), [0.0005, 0.0015, 0.0040], [0.13, 0.11, 0.10]))
+    speed_smooth_max = float(np.interp(v_ego, [5.0, 15.0, 30.0], [0.08, 0.10, 0.18]))
+    applied_lat_smooth_seconds = float(np.clip(min(lat_smooth_seconds, curve_smooth_max, speed_smooth_max), 0.08, 0.18))
+
   if v_ego > MIN_LAT_CONTROL_SPEED:
-    desired_curvature = smooth_value(desired_curvature, prev_action.desiredCurvature, LAT_SMOOTH_SECONDS)
+    desired_curvature = smooth_value(desired_curvature, prev_action.desiredCurvature, applied_lat_smooth_seconds)
   else:
     desired_curvature = prev_action.desiredCurvature
+
+  # Kans: NaN 보호
+  desired_curvature = float(np.nan_to_num(desired_curvature, nan=prev_action.desiredCurvature,
+                                          posinf=prev_action.desiredCurvature, neginf=prev_action.desiredCurvature))
+  desired_accel = float(np.nan_to_num(desired_accel, nan=prev_action.desiredAcceleration,
+                                      posinf=prev_action.desiredAcceleration, neginf=prev_action.desiredAcceleration))
 
   return log.ModelDataV2.Action(desiredCurvature=float(desired_curvature),
                                 desiredAcceleration=float(desired_accel),
@@ -351,6 +389,14 @@ def main(demo=False):
 
   DH = DesireHelper()
 
+  # Kans: LatSmoothSec / SteerActuatorDelay(0.01초 단위)는 1초마다 읽음
+  lat_smooth_seconds = LAT_SMOOTH_SECONDS
+  custom_lat_delay = 0.0
+  camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01  # Kans: 카메라 YAW 보정(0.01도 단위, +: 오른쪽)
+  lat_smooth_param_frame = 0
+  # Kans: 모델이 곡률을 직접 내는 경우(action 출력) 직전 프레임의 동적 스무딩 시간을 모델 입력 action_t에 더한다
+  lat_smooth_seconds_dynamic = 0.0
+
   while True:
     # Keep receiving frames until we are at least 1 frame ahead of previous extra frame
     while meta_main.timestamp_sof < meta_extra.timestamp_sof + 25000000:
@@ -389,9 +435,24 @@ def main(demo=False):
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
     v_ego = max(sm["carState"].vEgo, 0.)
-    lat_delay = sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
+    if lat_smooth_param_frame % int(1. / DT_MDL) == 0:
+      lat_smooth_seconds = params.get_float("LatSmoothSec") * 0.01
+      custom_lat_delay = params.get_float("SteerActuatorDelay") * 0.01
+      camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
+    lat_smooth_param_frame += 1
+    # Kans: SteerActuatorDelay가 0보다 크면 그 값, 0이면 학습된 지연(lateralDelay)
+    # plan 기반 모델은 action_t에 스무딩을 넣지 않고 곡률 계산에서 보상하고,
+    # action 출력 모델은 곡률 계산을 거치지 않으므로 action_t에 스무딩 시간을 더해 보상한다
+    lat_delay = custom_lat_delay if custom_lat_delay > 0.0 else sm["lateralDelay"].lateralDelay
+    if 'action' in model.output_slices:
+      lat_delay += lat_smooth_seconds_dynamic
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
+      # Kans: 캘리브레이션 완료 후에만 YAW 보정 적용 (기기를 좌우로 돌린 것과 같은 효과)
+      calib_done = sm["extrinsicsCalibration"].calStatus == log.ExtrinsicsCalibration.Status.calibrated
+      applied_yaw_trim_deg = camera_yaw_trim_deg if calib_done else 0.0
+      if applied_yaw_trim_deg != 0.0:
+        device_from_calib_euler[2] -= np.radians(applied_yaw_trim_deg)
       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]
       main_intrinsics = dc.wide_road.intrinsics if main_wide_camera else dc.narrow_road.intrinsics
       model_transform_main = get_warp_matrix(device_from_calib_euler, main_intrinsics, False).astype(np.float32)
@@ -456,7 +517,9 @@ def main(demo=False):
 
       if not sm['carControl'].latActive:
         prev_action.desiredCurvature = sm['controlsState'].curvature
-      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
+      lat_smooth_seconds_dynamic, _, _ = get_lat_smooth_seconds_dynamic(model_output, lat_smooth_seconds)
+      lat_action_t_smooth = lat_delay + lat_smooth_seconds_dynamic + frame_delay + action_delay
+      action = get_action_from_model(model_output, prev_action, lat_action_t_smooth, long_action_t, v_ego, lat_smooth_seconds_dynamic)
       prev_action = action
       fill_model_msg(modelv2_send, model_output, action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
