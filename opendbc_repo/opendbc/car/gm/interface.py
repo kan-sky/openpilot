@@ -6,6 +6,7 @@ from opendbc.car import get_safety_config, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.gm.carcontroller import CarController
 from opendbc.car.gm.carstate import CarState
+from opendbc.car.gm.auto_hold import update_auto_hold
 from opendbc.car.gm.radar_interface import RadarInterface, RADAR_HEADER_MSG, CAMERA_DATA_HEADER_MSG
 from opendbc.car.gm.values import CAR, CarControllerParams, EV_CAR, CAMERA_ACC_CAR, SDGM_CAR, ALT_ACCS, CanBus, GMFlags, GMSafetyFlags
 from opendbc.car.interfaces import CarInterfaceBase, TorqueFromLateralAccelCallbackType, LateralAccelFromTorqueCallbackType
@@ -230,7 +231,19 @@ class CarInterface(CarInterfaceBase):
       CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
       ret.dashcamOnly = True  # Needs steerRatio, tireStiffness, and lat accel factor tuning
 
-    # Kans: 0xBE(ECMAcceleratorPos) 없는 차량 표시
+    # Kans: 0xBE(ECMAcceleratorPos) 없는 차량 표시 (오토홀드 브레이크 압력 기준)
     if ACCELERATOR_POS_MSG not in fingerprint[CanBus.POWERTRAIN]:
       ret.flags |= GMFlags.NO_ACCELERATOR_POS_MSG.value
+
+    # Kans: 크루즈 해제 정지 상태의 오토홀드 마찰 브레이크를 safety가 허용 (gm_auto_hold.h)
+    # ASCM 게이트웨이 Volt, LaCrosse만 (내연기관은 0xBE 브레이크 위치 필요)
+    if ret.openpilotLongitudinalControl and ret.networkLocation == NetworkLocation.gateway:
+      if candidate == CAR.CHEVROLET_VOLT or (candidate == CAR.BUICK_LACROSSE and
+                                             not (ret.flags & GMFlags.NO_ACCELERATOR_POS_MSG)):
+        ret.safetyConfigs[0].safetyParam |= GMSafetyFlags.AUTO_HOLD.value
     return ret
+
+  def apply(self, c, now_nanos=None):
+    # Kans hook: 오토홀드 판정(auto_hold.py) 후 carcontroller
+    update_auto_hold(self.CS, self.CP)
+    return super().apply(c, now_nanos)
