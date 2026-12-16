@@ -79,12 +79,13 @@ def get_lat_smooth_seconds_dynamic(model_output: dict[str, np.ndarray],
 def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.ModelDataV2.Action,
                           lat_action_t: float, long_action_t: float, v_ego: float,
                           lat_smooth_seconds: float = LAT_SMOOTH_SECONDS) -> log.ModelDataV2.Action:
+  plan = model_output['plan'][0]
+  # Kans: 목표속도(desiredVelocity)는 모델 종류와 관계없이 plan에서 구한다 (플래너 blended 모드에서 사용)
+  desired_accel, _, _, desired_velocity_now = get_accel_from_plan(plan[:,Plan.VELOCITY][:,0],
+                                                                  plan[:,Plan.ACCELERATION][:,0],
+                                                                  ModelConstants.T_IDXS,
+                                                                  action_t=long_action_t)
   if 'action' not in model_output:
-    plan = model_output['plan'][0]
-    desired_accel = get_accel_from_plan(plan[:,Plan.VELOCITY][:,0],
-                                        plan[:,Plan.ACCELERATION][:,0],
-                                        ModelConstants.T_IDXS,
-                                        action_t=long_action_t)
     desired_curvature = get_curvature_from_plan(plan[:,Plan.T_FROM_CURRENT_EULER][:,2],
                                                 plan[:,Plan.ORIENTATION_RATE][:,2],
                                                 ModelConstants.T_IDXS,
@@ -95,6 +96,7 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
     desired_curvature = model_output['action'][0,0] / (max(2.5, v_ego))**2
   stop = should_stop(v_ego, desired_accel)
   desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, LONG_SMOOTH_SECONDS)
+  desired_velocity_now = smooth_value(desired_velocity_now, prev_action.desiredVelocity, LONG_SMOOTH_SECONDS)
 
   applied_lat_smooth_seconds = 0.0
   if lat_smooth_seconds > 0.0:
@@ -113,10 +115,13 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
                                           posinf=prev_action.desiredCurvature, neginf=prev_action.desiredCurvature))
   desired_accel = float(np.nan_to_num(desired_accel, nan=prev_action.desiredAcceleration,
                                       posinf=prev_action.desiredAcceleration, neginf=prev_action.desiredAcceleration))
+  desired_velocity_now = float(np.nan_to_num(desired_velocity_now, nan=prev_action.desiredVelocity,
+                                             posinf=prev_action.desiredVelocity, neginf=prev_action.desiredVelocity))
 
   return log.ModelDataV2.Action(desiredCurvature=float(desired_curvature),
                                 desiredAcceleration=float(desired_accel),
-                                shouldStop=bool(stop))
+                                shouldStop=bool(stop),
+                                desiredVelocity=float(desired_velocity_now))
 
 
 class ChestnutGpuState:
