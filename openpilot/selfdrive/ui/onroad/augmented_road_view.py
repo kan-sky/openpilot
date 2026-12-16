@@ -271,17 +271,6 @@ class AugmentedRoadView(CameraView):
     rl.draw_text_ex(self._tpms_font, text, rl.Vector2(x + 4, y + 4), TPMS_FONT_SIZE, 0, rl.Color(0, 0, 0, 160))
     rl.draw_text_ex(self._tpms_font, text, rl.Vector2(x, y), TPMS_FONT_SIZE, 0, self._get_tpms_color(value))
 
-  def _draw_record_indicator(self, x: float, y: float):
-    # 화면 녹화 중이면 깜빡이는 빨간 점과 경과 시간 표시
-    if not gui_app.is_recording():
-      return
-    elapsed = int(gui_app.recording_elapsed())
-    radius = BORDER_FONT_SIZE * 0.3
-    cy = y + BORDER_FONT_SIZE / 2
-    if elapsed % 2 == 0:
-      rl.draw_circle(int(x + radius), int(cy), radius, rl.Color(255, 40, 40, 255))
-    self._border_text(f"REC {elapsed // 60:02d}:{elapsed % 60:02d}", x + radius * 2 + 10, y, "left", rl.Color(255, 90, 90, 255))
-
   def _draw_border_info(self, rect: rl.Rectangle):
     # 테두리 위아래에 차량/보정/장치 상태를 표시
     sm = ui_state.sm
@@ -331,7 +320,6 @@ class AugmentedRoadView(CameraView):
     self._border_text(top_center, rect.x + rect.width / 2, top_y, "center")
     self._border_text(top_right, rect.x + rect.width - margin, top_y, "right")
     self._border_text(device_text, rect.x + rect.width - margin, top_y + line_h, "right")
-    self._draw_record_indicator(rect.x + margin, top_y + line_h)
     self._border_text(self._git_branch, rect.x + margin, bottom_y, "left")
     lane_w = self._border_text(bottom_center, rect.x + rect.width / 2, bottom_y, "center")
     # 레이더 센서 가림 중이면 차선폭 오른쪽에 비전 전용 주행 표시
