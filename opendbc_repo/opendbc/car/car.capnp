@@ -264,6 +264,7 @@ struct CarState {
   accStatus @88 :UInt16;
   autoHoldActivated @89 :Bool;
   activateCruise @90 :Int16;
+  resumeRequested @91 :Bool;  # 크루즈 체결 상태에서 운전자가 RES를 누름 (짧게 유지)
 
 
   struct Tpms {

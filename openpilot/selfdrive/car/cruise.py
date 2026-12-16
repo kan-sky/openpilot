@@ -134,6 +134,10 @@ class VCruiseHelper:
     self._activate_cruise_on_timer = 0
     self.activate_cruise_on_hold_time = 0.5
 
+    # 운전자 RES 입력. 버튼 이벤트는 한 프레임뿐이라 20Hz 플래너가 놓치지 않도록 잠시 유지한다
+    self._resume_request_timer = 0
+    self.resume_requested = False
+
 
   @property
   def v_cruise_initialized(self):
@@ -240,6 +244,13 @@ class VCruiseHelper:
     self.update_params(is_metric)
     self.frame += 1
     CC = sm['carControl']
+    # 체결 전에 출발시키면 자동 SET이 겹쳐 나가므로 체결된 뒤에만 전달한다
+    if any(b.pressed and b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents):
+      self._resume_request_timer = int(0.3 / DT_CTRL)
+    else:
+      self._resume_request_timer = max(0, self._resume_request_timer - 1)
+    self.resume_requested = self._resume_request_timer > 0 and CC.enabled and not CS.brakePressed
+
     # Kans: carrotMan(도로제한/목표속도), 플래너(신호등 상태), 레이더(앞차) 입력
     self.xState_last = self.xState
     self.trafficState_last = self.trafficState

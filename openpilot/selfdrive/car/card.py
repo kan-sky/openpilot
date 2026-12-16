@@ -197,6 +197,7 @@ class Car:
     # GM AutoCruise: keep only the activateCruise latch output.
     CS.activateCruise = self.v_cruise_helper.get_activate_cruise()
     CS.latEnabled = self.v_cruise_helper._lat_enabled
+    CS.resumeRequested = self.v_cruise_helper.resume_requested
 
     return CS, RD
 

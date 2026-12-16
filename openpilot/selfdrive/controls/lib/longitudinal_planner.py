@@ -34,6 +34,7 @@ J_CRUISE_BP = [0., 10.0, 25., 40.]
 # Kans: 모델 정지 판정이 잠깐 깜빡이면 출발 직후 stopping으로 되돌아가 ECM Cruise Fault가 날 수 있어 유지 시간을 확인한다
 E2E_STOP_CONFIRM_TIME = 0.5  # s
 E2E_GO_CONFIRM_TIME = 0.2  # s
+DRIVER_START_MAX_SPEED = 2.0  # m/s
 A_FORCE_DECEL_MIN = -1.2  # 운전자 무응답, 소프트 해제
 
 
@@ -292,12 +293,21 @@ class LongitudinalPlanner:
     self.output_should_stop = output_should_stop_mpc
     self.plan_source = self.mpc.source
 
-    if self.auto_speed or self.mpc.mode != 'acc':
+    # 좌회전 대기 중 RES 출발: 모델이 좌회전 신호를 정지로 보면 ECM만 활성되고 롱컨은 정지에 머물러 Cruise Fault가 나므로,
+    # 출발하는 짧은 구간만 모델 후보를 빼고 운전자 지시를 따른다 (앞차 대응은 MPC가 계속 한다)
+    driver_start = carrot.driver_start_count > 0 and v_ego < DRIVER_START_MAX_SPEED
+
+    if (self.auto_speed and not driver_start) or self.mpc.mode != 'acc':
       if output_a_target_e2e < output_a_target:
         output_a_target = output_a_target_e2e
         self.plan_source = 'e2e'
       output_v_target_now = min(output_v_target_mpc, output_v_target_now_e2e)
       self.output_should_stop = output_should_stop_e2e or output_should_stop_mpc
+
+    # 좌회전 대기 중: 지나가는 차가 앞차로 잡히면 MPC가 남은 거리를 보고 정지를 풀 수 있어 정지를 고정한다
+    if carrot.waiting_driver_start:
+      output_a_target = min(output_a_target, 0.0)
+      self.output_should_stop = True
 
     # Kans: 강제감속(운전자 무응답/소프트 해제) - 캐롯 MPC는 carrot.v_cruise를 쓰므로 별도 후보로 넣는다
     if force_slow_decel:

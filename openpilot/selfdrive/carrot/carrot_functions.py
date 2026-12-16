@@ -44,6 +44,9 @@ class TrafficState(Enum):
 
 A_CRUISE_MAX_BP_CARROT = [0., 10 * CV.KPH_TO_MS, 40 * CV.KPH_TO_MS, 60 * CV.KPH_TO_MS, 80 * CV.KPH_TO_MS, 110 * CV.KPH_TO_MS, 140 * CV.KPH_TO_MS]
 
+DRIVER_START_TIME = 3.0  # s
+
+
 class CarrotPlanner:
   def __init__(self):
     self.params = Params()
@@ -115,6 +118,8 @@ class CarrotPlanner:
     self.trafficLightDetectMode = 2 # 0: None, 1:Stop, 2:Stop&Go
     self.trafficState_carrot = 0
     self.carrot_stay_stop = False
+    self.left_turn_hold = False  # 좌회전 차로 신호정지: 운전자가 RES나 가속페달로 출발시킬 때까지 정지 유지
+    self.driver_start_count = 0  # RES 출발 직후 모델의 정지 판단보다 운전자 지시를 우선하는 남은 프레임
 
     self.eco_over_speed = 2
     self.eco_target_speed = 0
@@ -326,6 +331,10 @@ class CarrotPlanner:
 
     return v_cruise_kph_apply
 
+  @property
+  def waiting_driver_start(self):
+    return self.left_turn_hold and self.xState == XState.e2eStopped
+
   def add_event(self, event_name):
     now = time.time()
     if now - self.last_event_time > 5.0:
@@ -406,6 +415,14 @@ class CarrotPlanner:
     if carstate.gasPressed or carstate.brakePressed:
       self.user_stop_distance = -1
 
+    # Kans: 신호정지 접근/정지 중 왼쪽 깜빡이가 한 번이라도 켜지면 좌회전 대기로 본다. 모델은 직진 신호와 좌회전 신호를
+    # 구분하지 못하므로, 깜빡이가 꺼져도 정지 상태를 벗어날 때까지 기억해 파란불 자동출발을 막는다
+    if self.xState in [XState.e2eStop, XState.e2eStopped]:
+      self.left_turn_hold = self.left_turn_hold or carstate.leftBlinker
+    else:
+      self.left_turn_hold = False
+    self.driver_start_count = 0 if carstate.brakePressed else max(0, self.driver_start_count - 1)
+
     if self.soft_hold_active > 0:
       self.xState = XState.e2eStopped
       if trafficState_last in [TrafficState.off, TrafficState.red] and self.trafficState == TrafficState.green:
@@ -413,10 +430,15 @@ class CarrotPlanner:
     elif self.xState == XState.e2eStopped:  #Kans: 정지차 뒤(혹은, 빨간불에) 완전 정지중
       if carstate.gasPressed:
         self.xState = XState.e2eCruise #XState.e2ePrepare
-      elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0:
+      elif self.left_turn_hold and carstate.resumeRequested:
+        self.xState = XState.e2eCruise
+        self.traffic_starting_count = 10.0 / DT_MDL
+        self.driver_start_count = int(DRIVER_START_TIME / DT_MDL)
+      # 좌회전 대기 중에는 교차로를 지나는 차를 앞차로 잡아 출발하지 않게 한다
+      elif not self.left_turn_hold and lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0:
         self.xState = XState.lead
       elif self.stopping_count == 0:
-        if self.trafficState == TrafficState.green and not self.carrot_stay_stop and not carstate.leftBlinker and self.trafficLightDetectMode != 1:
+        if self.trafficState == TrafficState.green and not self.carrot_stay_stop and not self.left_turn_hold and self.trafficLightDetectMode != 1:
           #self.xState = XState.e2ePrepare
           self.xState = XState.e2eCruise  # 실험모드를 거치지 않고 바로 출발.
           self.add_event(EventName.trafficSignGreen)
