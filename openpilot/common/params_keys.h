@@ -154,6 +154,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TrafficStopDistanceAdjust", {PERSISTENT, INT, "-80"}},
     {"VEgoStopping", {PERSISTENT, INT, "30"}},
     {"AutoCurveSpeedFactor", {PERSISTENT, INT, "110"}},
+    {"AutoSpeed", {PERSISTENT, BOOL, "1"}},
     {"AutoCurveSpeedLowerLimit", {PERSISTENT, INT, "30"}},
     {"AutoNaviCountDownMode", {PERSISTENT, INT, "2"}},
     {"AutoNaviSpeedBumpEndDistance", {PERSISTENT, INT, "200"}},
