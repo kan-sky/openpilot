@@ -1,6 +1,10 @@
+import time
 import numpy as np
 import raylib_nb as rl
 from openpilot.cereal import log
+from openpilot.common.params import Params
+from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.common.realtime import DT_MDL
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
@@ -9,7 +13,8 @@ from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
-from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.application import gui_app, FontWeight
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
 
@@ -28,6 +33,16 @@ BORDER_COLORS = {
 WIDE_CAM_MAX_SPEED = 5.0  # m/s (11 mph)
 ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
 INF_POINT = np.array([1000.0, 0.0, 0.0])
+BORDER_FONT_SIZE = 38
+TPMS_FONT_SIZE = 40
+TPMS_Y_SHIFT = 50
+TPMS_CAR_W = 260
+TPMS_CAR_H = 195
+RECORD_BTN_W = 240
+RECORD_BTN_H = 90
+RECORD_BTN_FONT_SIZE = 40
+TPMS_NORMAL_COLOR = rl.Color(255, 255, 255, 220)
+TPMS_LOW_COLOR = rl.Color(255, 90, 90, 220)
 
 
 class AugmentedRoadView(CameraView):
@@ -47,6 +62,17 @@ class AugmentedRoadView(CameraView):
     self._hud_renderer = HudRenderer()
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
+
+    # 테두리 정보 표시용
+    self._border_font = gui_app.font(FontWeight.MEDIUM)
+    self._tpms_font = gui_app.font(FontWeight.DISPLAY)
+    self._record_btn_rect = rl.Rectangle(0, 0, 0, 0)
+    self._tpms_car_tex = None
+    self._params_memory = Params("/dev/shm/params")
+    self._border_params_next_t = 0.0
+    self._git_branch = ""
+    self._network_address = ""
+    self._lane_width_filter = FirstOrderFilter(3.2, 3.0, DT_MDL)
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -86,16 +112,74 @@ class AugmentedRoadView(CameraView):
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
+    self._draw_tpms(self._content_rect)
+    self._draw_record_button(self._content_rect)
 
     # End clipping region
     rl.end_scissor_mode()
 
     # Draw colored border based on driving state
     self._draw_border(rect)
+    self._draw_border_info(rect)
 
-  def _handle_mouse_press(self, _):
+  def _handle_mouse_press(self, mouse_pos):
+    # 녹화 버튼을 누르면 녹화만 켜고 끄고, 사이드바 토글(클릭 콜백)은 하지 않는다
+    if rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._record_btn_rect):
+      self._toggle_screen_record()
+      return
     if self._click_callback is not None:
       self._click_callback()
+
+  def _toggle_screen_record(self):
+    # 웹 버튼과 같은 ScreenRecord 파라미터를 먼저 바꿔 1초 주기 동기화(main.py)와 어긋나지 않게 한다
+    want = not gui_app.is_recording()
+    try:
+      ui_state.params.put_bool("ScreenRecord", want, block=True)
+    except Exception:
+      return
+    if want:
+      gui_app.start_recording()
+    else:
+      gui_app.stop_recording()
+
+  def _draw_record_button(self, rect: rl.Rectangle):
+    # 오른쪽 아래(IP 표시 위), TPMS 와 같은 가로 중심에 녹화 버튼
+    w, h = RECORD_BTN_W, RECORD_BTN_H
+    cx = rect.x + rect.width - 125
+    self._record_btn_rect = rl.Rectangle(cx - w / 2, rect.y + rect.height - h - 30, w, h)
+    btn = self._record_btn_rect
+    recording = gui_app.is_recording()
+
+    fill = rl.Color(200, 30, 30, 200) if recording else rl.Color(0, 0, 0, 150)
+    rl.draw_rectangle_rounded(btn, 0.4, 10, fill)
+    rl.draw_rectangle_rounded_lines_ex(btn, 0.4, 10, 4, rl.Color(255, 255, 255, 120))
+
+    if recording:
+      elapsed = int(gui_app.recording_elapsed())
+      # 흰 사각형이 정지 표시이므로 시간만 표시
+      label = f"{elapsed // 60:02d}:{elapsed % 60:02d}"
+    else:
+      label = "REC"
+    # 버튼 폭을 넘으면 글자 크기를 줄인다
+    font_size = RECORD_BTN_FONT_SIZE
+    max_w = w - 30
+    while True:
+      size = measure_text_cached(self._tpms_font, label, font_size)
+      dot_r = font_size * 0.32
+      gap = 14
+      total_w = dot_r * 2 + gap + size.x
+      if total_w <= max_w or font_size <= 24:
+        break
+      font_size -= 2
+    x = btn.x + (btn.width - total_w) / 2
+    cy = btn.y + btn.height / 2
+    if recording:
+      # 녹화 중: 흰 사각형(정지 표시)
+      rl.draw_rectangle(int(x), int(cy - dot_r), int(dot_r * 2), int(dot_r * 2), rl.WHITE)
+    else:
+      rl.draw_circle(int(x + dot_r), int(cy), dot_r, rl.Color(255, 50, 50, 255))
+    rl.draw_text_ex(self._tpms_font, label, rl.Vector2(x + dot_r * 2 + gap, cy - size.y / 2),
+                    font_size, 0, rl.WHITE)
 
   def _handle_mouse_release(self, _):
     # We only call click callback on press
@@ -108,6 +192,156 @@ class AugmentedRoadView(CameraView):
     border_rect = rl.Rectangle(rect.x + UI_BORDER_SIZE, rect.y + UI_BORDER_SIZE,
                                rect.width - 2 * UI_BORDER_SIZE, rect.height - 2 * UI_BORDER_SIZE)
     rl.draw_rectangle_rounded_lines_ex(border_rect, border_roundness, 10, UI_BORDER_SIZE, border_color)
+
+  def _refresh_border_params(self):
+    # 파라미터 파일 읽기는 2초에 한 번만
+    now = time.monotonic()
+    if now < self._border_params_next_t:
+      return
+    self._border_params_next_t = now + 2.0
+    try:
+      self._git_branch = ui_state.params.get("GitBranch") or ""
+      self._network_address = self._params_memory.get("NetworkAddress") or ""
+    except Exception:
+      pass
+
+  def _border_text(self, text: str, x: float, y: float, align: str, color: rl.Color = rl.WHITE) -> float:
+    if not text:
+      return 0.0
+    font = self._border_font if text.isascii() else gui_app.fallback_font()
+    size = measure_text_cached(font, text, BORDER_FONT_SIZE)
+    if align == "center":
+      x -= size.x / 2
+    elif align == "right":
+      x -= size.x
+    rl.draw_text_ex(font, text, rl.Vector2(x + 2, y + 2), BORDER_FONT_SIZE, 0, rl.Color(0, 0, 0, 200))
+    rl.draw_text_ex(font, text, rl.Vector2(x, y), BORDER_FONT_SIZE, 0, color)
+    return size.x
+
+  @staticmethod
+  def _get_tpms_color(tpms: float) -> rl.Color:
+    if tpms < 5 or tpms > 60:
+      return TPMS_NORMAL_COLOR
+    if tpms < 31:
+      return TPMS_LOW_COLOR
+    return TPMS_NORMAL_COLOR
+
+  @staticmethod
+  def _get_tpms_text(tpms: float) -> str:
+    if tpms < 5 or tpms > 60:
+      return '  -'
+    return f'{round(tpms):.0f}'
+
+  def _draw_tpms(self, rect: rl.Rectangle):
+    # 카메라 화면 오른쪽 위에 네 바퀴 공기압(psi)을 차 모양 배치로 표시
+    try:
+      tpms = ui_state.sm['carState'].tpms
+      fl = float(tpms.fl)
+      fr = float(tpms.fr)
+      rl_v = float(tpms.rl)
+      rr = float(tpms.rr)
+    except Exception:
+      return
+
+    bx = rect.x + rect.width - 125
+    # 테두리 두 번째 줄(MEM/DISK/CPU) 아래로 내린다
+    by = rect.y + 130 + TPMS_Y_SHIFT
+    dw = 80
+
+    # 자동차 아이콘: 네 바퀴의 검은 칸이 숫자 위치(좌우 ±dw, 위아래 두 줄)에 오도록 크기를 맞춘다
+    if self._tpms_car_tex is None:
+      try:
+        self._tpms_car_tex = gui_app.texture("images/tpms_toy_car.png", TPMS_CAR_W, TPMS_CAR_H)
+      except Exception:
+        self._tpms_car_tex = False
+    if self._tpms_car_tex:
+      car_cy = by - 12.5
+      rl.draw_texture(self._tpms_car_tex, int(bx - TPMS_CAR_W / 2), int(car_cy - TPMS_CAR_H / 2), rl.Color(255, 255, 255, 230))
+    self._draw_tpms_value(fl, bx - dw, by - 55)
+    self._draw_tpms_value(fr, bx + dw, by - 55)
+    self._draw_tpms_value(rl_v, bx - dw, by + 70)
+    self._draw_tpms_value(rr, bx + dw, by + 70)
+
+  def _draw_tpms_value(self, value: float, cx: float, bottom_y: float):
+    # 가운데 정렬, 글자 아래쪽을 bottom_y 에 맞추고 그림자를 깐다
+    text = self._get_tpms_text(value)
+    size = measure_text_cached(self._tpms_font, text, TPMS_FONT_SIZE)
+    x = cx - size.x / 2
+    y = bottom_y - size.y
+    rl.draw_text_ex(self._tpms_font, text, rl.Vector2(x + 4, y + 4), TPMS_FONT_SIZE, 0, rl.Color(0, 0, 0, 160))
+    rl.draw_text_ex(self._tpms_font, text, rl.Vector2(x, y), TPMS_FONT_SIZE, 0, self._get_tpms_color(value))
+
+  def _draw_record_indicator(self, x: float, y: float):
+    # 화면 녹화 중이면 깜빡이는 빨간 점과 경과 시간 표시
+    if not gui_app.is_recording():
+      return
+    elapsed = int(gui_app.recording_elapsed())
+    radius = BORDER_FONT_SIZE * 0.3
+    cy = y + BORDER_FONT_SIZE / 2
+    if elapsed % 2 == 0:
+      rl.draw_circle(int(x + radius), int(cy), radius, rl.Color(255, 40, 40, 255))
+    self._border_text(f"REC {elapsed // 60:02d}:{elapsed % 60:02d}", x + radius * 2 + 10, y, "left", rl.Color(255, 90, 90, 255))
+
+  def _draw_border_info(self, rect: rl.Rectangle):
+    # 테두리 위아래에 차량/보정/장치 상태를 표시
+    sm = ui_state.sm
+    self._refresh_border_params()
+
+    top_left = top_center = top_right = bottom_center = device_text = ""
+    try:
+      cp = sm["carParams"]
+      top_left = str(cp.carFingerprint) + (" - OP Long" if cp.openpilotLongitudinalControl else "")
+      top_center = str(sm["carState"].logCarrot)
+
+      parts = []
+      if sm.valid["lateralDelay"] and sm.recv_frame["lateralDelay"] > 0:
+        ld = sm["lateralDelay"]
+        parts.append(f"LD[{ld.calPerc}%,{ld.lateralDelay:.2f}]")
+      if sm.valid["lateralTorqueParameters"] and sm.recv_frame["lateralTorqueParameters"] > 0:
+        lt = sm["lateralTorqueParameters"]
+        parts.append(f"LT[{lt.calPerc}%,{'ON' if lt.valid else 'OFF'}]({lt.latAccelFactorFiltered:.2f}/{lt.frictionCoefficientFiltered:.2f})")
+      if sm.recv_frame["vehicleParameters"] > 0:
+        parts.append(f"SR({sm['vehicleParameters'].steerRatio:.1f})")
+      top_right = ", ".join(parts)
+
+      ds = sm["deviceState"]
+      cpu_usage = list(ds.cpuUsagePercent)
+      cpu_temp = list(ds.cpuTempC)
+      cpu_text = f"{sum(cpu_usage) / len(cpu_usage):.0f}%" if cpu_usage else "--"
+      if cpu_temp:
+        # ASCII 만 써야 위 줄과 같은 글꼴/크기로 그려진다
+        cpu_text += f",{max(cpu_temp):.0f}C"
+      device_text = f"MEM:{ds.memoryUsagePercent}% DISK:{100 - ds.freeSpacePercent:.0f}% CPU:{cpu_text}"
+
+      # 차선폭: 왼쪽 | 내 차선 | 오른쪽
+      md = sm["modelV2"]
+      if sm.updated["modelV2"] and len(md.laneLines) >= 4 and len(md.laneLineProbs) >= 4:
+        if md.laneLineProbs[1] > 0.5 and md.laneLineProbs[2] > 0.5:
+          self._lane_width_filter.update(abs(md.laneLines[2].y[0] - md.laneLines[1].y[0]))
+      bottom_center = f"{md.meta.laneWidthLeft:.1f}m | {self._lane_width_filter.x:.1f}m | {md.meta.laneWidthRight:.1f}m"
+    except Exception:
+      pass
+
+    # 글자가 테두리보다 커서 위는 테두리 상단, 아래는 테두리 하단에 맞춘다
+    margin = 40.0
+    line_h = BORDER_FONT_SIZE + 4
+    top_y = rect.y + 2
+    bottom_y = rect.y + rect.height - BORDER_FONT_SIZE - 2
+    self._border_text(top_left, rect.x + margin, top_y, "left")
+    self._border_text(top_center, rect.x + rect.width / 2, top_y, "center")
+    self._border_text(top_right, rect.x + rect.width - margin, top_y, "right")
+    self._border_text(device_text, rect.x + rect.width - margin, top_y + line_h, "right")
+    self._draw_record_indicator(rect.x + margin, top_y + line_h)
+    self._border_text(self._git_branch, rect.x + margin, bottom_y, "left")
+    lane_w = self._border_text(bottom_center, rect.x + rect.width / 2, bottom_y, "center")
+    # 레이더 센서 가림 중이면 차선폭 오른쪽에 비전 전용 주행 표시
+    try:
+      vision_only = sm.valid["radarState"] and sm["radarState"].radarErrors.sensorBlocked
+    except Exception:
+      vision_only = False
+    if vision_only:
+      self._border_text("  VISION ONLY", rect.x + rect.width / 2 + lane_w / 2, bottom_y, "left", rl.Color(255, 165, 0, 255))
+    self._border_text(self._network_address, rect.x + rect.width - margin, bottom_y, "right")
 
   def _switch_stream_if_needed(self, sm):
     if sm['carParams'].openpilotLongitudinalControl and WIDE_CAM in self.available_streams:

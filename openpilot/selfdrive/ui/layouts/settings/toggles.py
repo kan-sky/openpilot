@@ -21,6 +21,10 @@ DESCRIPTIONS = {
     "Relaxed follows at the same distance as Standard, with gentler acceleration. " +
     "On supported cars, you can cycle through these personalities with your steering wheel distance button."
   ),
+  "AutoSpeed": tr_noop(
+    "Let the driving model pick a lower speed than the set speed for curves, stops and traffic. " +
+    "When disabled, only lead cars, navigation and traffic stops slow the car down."
+  ),
   "IsLdwEnabled": tr_noop(
     "Receive alerts to steer back into the lane when your vehicle drifts over a detected lane line " +
     "without a turn signal activated while driving over 31 mph (50 km/h)."
@@ -49,6 +53,12 @@ class TogglesLayout(Widget):
         lambda: tr("Disengage on Accelerator Pedal"),
         DESCRIPTIONS["DisengageOnAccelerator"],
         "disengage_on_accelerator.png",
+        False,
+      ),
+      "AutoSpeed": (
+        lambda: tr("AutoSpeed"),
+        DESCRIPTIONS["AutoSpeed"],
+        "speed_limit.png",
         False,
       ),
       "IsLdwEnabled": (
@@ -101,7 +111,8 @@ class TogglesLayout(Widget):
       action_item=InitialCruiseSpeedControl(),
       icon="speed_limit.png",
     )
-    self._initial_cruise_speed.set_visible(lambda: ui_state.CP is not None and ui_state.has_longitudinal_control and not ui_state.CP.pcmCruise)
+    # 캐럿 크루즈 로직은 SET 시 현재 속도를 쓰므로 초기 최대속도 설정이 반영되지 않아 메뉴를 숨긴다.
+    self._initial_cruise_speed.set_visible(False)
     self._locked_toggles = set()
     for param, (title, desc, icon, needs_restart) in self._toggle_defs.items():
       toggle = toggle_item(
