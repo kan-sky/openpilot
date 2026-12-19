@@ -90,6 +90,7 @@
               "params": [
                 "SteerActuatorDelay",
                 "LatSmoothSec",
+                "InnerCurveGuard",
                 "CustomSR",
                 "SteerRatioRate"
               ]
@@ -631,6 +632,22 @@
       "min": 1,
       "max": 30,
       "default": 8,
+      "unit": 1
+    },
+    {
+      "group": "조향튜닝",
+      "name": "InnerCurveGuard",
+      "title": "커브안쪽붙음방지(0)x0.1",
+      "descr": "급커브에서 차가 안쪽으로 붙으면 핸들을 조금 덜 감습니다.\n 0: 꺼짐, 높을수록 많이 덜 감음\n 처음에는 2로 시험",
+      "egroup": "LAT",
+      "etitle": "InnerCurveGuard(0)x0.1",
+      "edescr": "Reduces steering slightly when hugging the inside of a tight curve. 0: off, higher = stronger",
+      "cgroup": "转向",
+      "ctitle": "弯道内侧防贴线(0)x0.1",
+      "cdescr": "急弯时车辆靠近内侧则略微减小转向。0: 关闭, 值越高减小越多",
+      "min": 0,
+      "max": 5,
+      "default": 0,
       "unit": 1
     },
     {

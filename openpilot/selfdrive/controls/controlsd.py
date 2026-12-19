@@ -13,6 +13,7 @@ from openpilot.common.swaglog import cloudlog
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
+from openpilot.selfdrive.controls.lib.inner_curve_guard import InnerCurveGuard
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
@@ -50,6 +51,8 @@ class Controls:
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
+    self.inner_curve_guard = InnerCurveGuard(DT_CTRL)
+    self.inner_curve_guard_accel = self.params.get_float("InnerCurveGuard") * 0.1
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
@@ -141,11 +144,14 @@ class Controls:
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
     else:
       new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
+      # Kans: 급커브에서 안쪽으로 붙으면 목표 곡률을 조금 줄임 (InnerCurveGuard: 0이면 꺼짐, 0.1m/s^2 단위)
+      new_desired_curvature = self.inner_curve_guard.update(CC.latActive, self.inner_curve_guard_accel, CS, model_v2, new_desired_curvature)
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
     # Kans: modeld와 같은 조향 스무딩 시간(LatSmoothSec, 0.01초 단위)을 지연에 반영 (1초마다 읽음)
     if self.sm.frame % 100 == 0:
       self.lat_smooth_seconds = self.params.get_float("LatSmoothSec") * 0.01
       self.steer_actuator_delay = self.params.get_float("SteerActuatorDelay") * 0.01
+      self.inner_curve_guard_accel = self.params.get_float("InnerCurveGuard") * 0.1
     # SteerActuatorDelay가 0보다 크면 그 값, 0이면 학습된 지연(lateralDelay)
     steer_actuator_delay = self.steer_actuator_delay if self.steer_actuator_delay > 0.0 else self.sm["lateralDelay"].lateralDelay
     lat_delay = steer_actuator_delay + self.lat_smooth_seconds
