@@ -22,6 +22,8 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
 
+TURN_PASS_SPEED_DIST = 15.0  # 좌/우회전 통과속도 도달 지점 (교차로 중앙 기준, m)
+
 # Kans: 로터리 속도
 # 안내 지점 = 출구. 진입점 = 출구 - 가정반경 x 회전각 (6시 진입, 반시계 회전, 안내코드 131~142 = 1~12시 출구)
 # 진입점까지 ROTARY_ENTRY_SPEED_KPH로 감속, 회전 중에는 실제 주행 곡률로 소형/대형을 나눠 속도 유지
@@ -1260,11 +1262,9 @@ class CarrotServ:
       fork_speed = turn_speed
 
       if is_turn:
-        # 일반 좌/우회전: 접근 중에는 현재속도 비율, 턴 직전에는 통과속도(좌 AutoTurnPassSpeed 23, 우 AutoTurnPassSpeedRight 20 km/h)
-        pass_speed = float(self.autoTurnPassSpeedRight if x_turn_info == 2 else self.autoTurnPassSpeed)
-        approach_speed = max(pass_speed, min(35.0, apply_speed))
-        # 교차로 중앙 15m 전부터 회전이 끝나는 네비 지점까지 통과속도
-        turn_speed = pass_speed if x_dist_raw > 0 and x_dist_to_turn <= 15.0 else approach_speed
+        # 일반 좌/우회전: 통과속도(좌 AutoTurnPassSpeed, 우 AutoTurnPassSpeedRight)까지 한 번에 감속한다.
+        # 현재속도 비율을 목표로 쓰면 속도가 줄수록 목표도 내려가 멀리서부터 느리게 간다
+        turn_speed = float(self.autoTurnPassSpeedRight if x_turn_info == 2 else self.autoTurnPassSpeed)
 
       elif is_rotary:
         # 로터리: 너무 느리면 후속차 방해
@@ -1287,6 +1287,9 @@ class CarrotServ:
     atc_debug = "Df"
 
     if is_turn:
+      # 감속 완료 지점: 교차로 중앙 TURN_PASS_SPEED_DIST 전 (시간거리 AutoTurnControlTurnEnd는 분기/램프에만 적용)
+      if self.autoTurnControlSpeedTurn > 0:
+        turn_dist_for_speed = TURN_PASS_SPEED_DIST
       # Kans: 일반 좌/우회전/교차로
       # 조향변경이 늦으니 멀리서부터 미리 준비하게 한다.
       road_dist = np.interp(self.nTBTNextRoadWidth, [5, 10], [30, 45])
