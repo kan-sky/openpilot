@@ -477,6 +477,10 @@ class SelfdriveD:
       if undershooting and turning and lac.saturated:
         self.events.add(EventName.steerSaturated)
 
+    # Kans: 급커브에서 안쪽으로 너무 붙으면 경고 (InnerCurveGuard가 꺼져 있으면 항상 False)
+    if controlstate.innerCurveWarning:
+      self.events.add(EventName.innerCurveWarning)
+
     # Check for FCW
     stock_long_is_braking = self.enabled and not self.CP.openpilotLongitudinalControl and CS.aEgo < -1.25
     model_fcw = self.sm['modelV2'].meta.hardBrakePredicted and not CS.brakePressed and not stock_long_is_braking

@@ -103,6 +103,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     startupCruiseCanceled @136;
     fcw @65;
     sleepWarning @137;
+    innerCurveWarning @138;
     steerSaturated @66;
     belowEngageSpeed @67;
     noGps @68;
@@ -955,6 +956,7 @@ struct ControlsState @0x97ff69c53601abf1 {
   forceDecel @51 :Bool;
 
   activeLaneLine @67 : Bool;
+  innerCurveWarning @68 :Bool;  # 급커브에서 차가 안쪽으로 너무 붙음
 
   lateralControlState :union {
     pidState @53 :LateralPIDState;
