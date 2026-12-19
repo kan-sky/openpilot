@@ -21,6 +21,10 @@ DESCRIPTIONS = {
     "In relaxed mode openpilot will stay further away from lead cars. On supported cars, you can cycle through these personalities with " +
     "your steering wheel distance button."
   ),
+  "AutoSpeed": tr_noop(
+    "Let the driving model pick a lower speed than the set speed for curves, stops and traffic. " +
+    "When disabled, only lead cars, navigation and traffic stops slow the car down."
+  ),
   "IsLdwEnabled": tr_noop(
     "Receive alerts to steer back into the lane when your vehicle drifts over a detected lane line " +
     "without a turn signal activated while driving over 31 mph (50 km/h)."
@@ -49,6 +53,12 @@ class TogglesLayout(Widget):
         lambda: tr("Disengage on Accelerator Pedal"),
         DESCRIPTIONS["DisengageOnAccelerator"],
         "disengage_on_accelerator.png",
+        False,
+      ),
+      "AutoSpeed": (
+        lambda: tr("AutoSpeed"),
+        DESCRIPTIONS["AutoSpeed"],
+        "speed_limit.png",
         False,
       ),
       "IsLdwEnabled": (

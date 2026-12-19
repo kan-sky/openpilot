@@ -199,6 +199,7 @@
               "en": "Curve & Turn",
               "zh": "弯道与转弯",
               "params": [
+                "AutoSpeed",
                 "AutoCurveSpeedFactor",
                 "AutoCurveSpeedLowerLimit",
                 "TurnSpeedControlMode",
@@ -979,6 +980,22 @@
       "min": 0,
       "max": 200,
       "default": 100,
+      "unit": 1
+    },
+    {
+      "group": "감속제어",
+      "name": "AutoSpeed",
+      "title": "AutoSpeed(1)",
+      "descr": "0:사용안함, 1:모델이 예측한 속도에 맞춰 설정속도 안에서 자동으로 감속",
+      "egroup": "DECEL",
+      "etitle": "AutoSpeed(1)",
+      "edescr": "0: Off, 1: Slow down to the speed predicted by the model, within the set speed",
+      "cgroup": "减速控制",
+      "ctitle": "自动速度(1)",
+      "cdescr": "0: 关闭, 1: 在设定速度内按模型预测的速度自动减速",
+      "min": 0,
+      "max": 1,
+      "default": 1,
       "unit": 1
     },
     {
