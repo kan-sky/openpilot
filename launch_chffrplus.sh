@@ -181,13 +181,6 @@ function agnos_init {
   # set success flag for current boot slot
   sudo abctl --set_success
 
-  # TODO: do this without udev in AGNOS
-  # udev does this, but sometimes we startup faster
-  sudo chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
-  sudo chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
-  sudo chgrp audio /dev/snd/*C*
-  sudo chmod 660 /dev/snd/*C*
-
   # Check if AGNOS update is required
   if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
     AGNOS_PY="$DIR/openpilot/common/hardware/comma/agnos.py"
@@ -195,6 +188,12 @@ function agnos_init {
     if "$AGNOS_PY" --verify "$MANIFEST"; then
       sudo reboot
     fi
+    # Kans: updater는 실행할 때 /data/tmp 아래에 압축을 푼다. 폴더가 없거나 쓰기 권한이 없으면
+    # 시작하지 못하고 로고 화면에서 무한 반복하므로 먼저 준비한다
+    sudo mkdir -p /data/tmp
+    sudo chown "$(id -u):$(id -g)" /data/tmp
+    sudo chmod 755 /data/tmp
+    rm -rf /data/tmp/agnos-apps_*
     while true; do
       "$DIR/openpilot/common/hardware/comma/updater" "$AGNOS_PY" "$MANIFEST"
     done
