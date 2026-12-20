@@ -34,10 +34,14 @@ WIDE_CAM_MAX_SPEED = 5.0  # m/s (11 mph)
 ROAD_CAM_MIN_SPEED = 10.0  # m/s (22 mph)
 INF_POINT = np.array([1000.0, 0.0, 0.0])
 BORDER_FONT_SIZE = 38
-TPMS_FONT_SIZE = 40
-TPMS_Y_SHIFT = 50
-TPMS_CAR_W = 260
-TPMS_CAR_H = 195
+TPMS_FONT_SIZE = 32
+TPMS_Y_SHIFT = 65
+TPMS_CAR_W = 300
+TPMS_CAR_H = 225
+TPMS_CENTER_X = 150  # 화면 오른쪽 끝에서 차 중심까지
+TPMS_MIN_KPA = 35  # 이 범위를 벗어나면 미수신으로 보고 - 표시
+TPMS_MAX_KPA = 415
+TPMS_LOW_KPA = 214  # 약 31 psi
 RECORD_BTN_W = 240
 RECORD_BTN_H = 90
 RECORD_BTN_FONT_SIZE = 40
@@ -145,7 +149,7 @@ class AugmentedRoadView(CameraView):
   def _draw_record_button(self, rect: rl.Rectangle):
     # 오른쪽 아래(IP 표시 위), TPMS 와 같은 가로 중심에 녹화 버튼
     w, h = RECORD_BTN_W, RECORD_BTN_H
-    cx = rect.x + rect.width - 125
+    cx = rect.x + rect.width - TPMS_CENTER_X
     self._record_btn_rect = rl.Rectangle(cx - w / 2, rect.y + rect.height - h - 30, w, h)
     btn = self._record_btn_rect
     recording = gui_app.is_recording()
@@ -220,20 +224,20 @@ class AugmentedRoadView(CameraView):
 
   @staticmethod
   def _get_tpms_color(tpms: float) -> rl.Color:
-    if tpms < 5 or tpms > 60:
+    if tpms < TPMS_MIN_KPA or tpms > TPMS_MAX_KPA:
       return TPMS_NORMAL_COLOR
-    if tpms < 31:
+    if tpms < TPMS_LOW_KPA:
       return TPMS_LOW_COLOR
     return TPMS_NORMAL_COLOR
 
   @staticmethod
   def _get_tpms_text(tpms: float) -> str:
-    if tpms < 5 or tpms > 60:
+    if tpms < TPMS_MIN_KPA or tpms > TPMS_MAX_KPA:
       return '  -'
     return f'{round(tpms):.0f}'
 
   def _draw_tpms(self, rect: rl.Rectangle):
-    # 카메라 화면 오른쪽 위에 네 바퀴 공기압(psi)을 차 모양 배치로 표시
+    # 카메라 화면 오른쪽 위에 네 바퀴 공기압(kPa)을 차 모양 배치로 표시
     try:
       tpms = ui_state.sm['carState'].tpms
       fl = float(tpms.fl)
@@ -243,10 +247,10 @@ class AugmentedRoadView(CameraView):
     except Exception:
       return
 
-    bx = rect.x + rect.width - 125
+    bx = rect.x + rect.width - TPMS_CENTER_X
     # 테두리 두 번째 줄(MEM/DISK/CPU) 아래로 내린다
     by = rect.y + 130 + TPMS_Y_SHIFT
-    dw = 80
+    dw = 92
 
     # 자동차 아이콘: 네 바퀴의 검은 칸이 숫자 위치(좌우 ±dw, 위아래 두 줄)에 오도록 크기를 맞춘다
     if self._tpms_car_tex is None:
@@ -257,10 +261,10 @@ class AugmentedRoadView(CameraView):
     if self._tpms_car_tex:
       car_cy = by - 12.5
       rl.draw_texture(self._tpms_car_tex, int(bx - TPMS_CAR_W / 2), int(car_cy - TPMS_CAR_H / 2), rl.Color(255, 255, 255, 230))
-    self._draw_tpms_value(fl, bx - dw, by - 55)
-    self._draw_tpms_value(fr, bx + dw, by - 55)
-    self._draw_tpms_value(rl_v, bx - dw, by + 70)
-    self._draw_tpms_value(rr, bx + dw, by + 70)
+    self._draw_tpms_value(fl, bx - dw, by - 64)
+    self._draw_tpms_value(fr, bx + dw, by - 64)
+    self._draw_tpms_value(rl_v, bx - dw, by + 74)
+    self._draw_tpms_value(rr, bx + dw, by + 74)
 
   def _draw_tpms_value(self, value: float, cx: float, bottom_y: float):
     # 가운데 정렬, 글자 아래쪽을 bottom_y 에 맞추고 그림자를 깐다
