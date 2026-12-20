@@ -1,4 +1,5 @@
 import os
+import shutil
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR)
@@ -20,8 +21,11 @@ DEFAULT_SETTINGS_PATH = os.environ.get(
 )
 
 # Carrot data dirs
-CARROT_DATA_DIR = "/data/openpilot/openpilot/selfdrive/carrot/data"
+# 저장소 밖에 둔다. 안에 두면 git clean에 설정이 지워지고, openpilot 폴더를 지워도 서버가 다시 만들어 git clone이 막힌다
+CARROT_DATA_DIR = os.environ.get("CARROT_DATA_DIR", "/data/carrot")
 CARROT_STATE_DIR = os.path.join(CARROT_DATA_DIR, "state")
+# 저장소 안에 있던 이전 위치
+CARROT_LEGACY_STATE_DIR = "/data/openpilot/openpilot/selfdrive/carrot/data/state"
 CARROT_GIT_STATE_PATH = os.path.join(CARROT_STATE_DIR, "git.json")
 CARROT_TOOL_JOBS_STATE_PATH = os.path.join(CARROT_STATE_DIR, "tool_jobs.json")
 CARROT_WEB_SETTINGS_PATH = os.path.join(CARROT_STATE_DIR, "web_settings.json")
@@ -73,3 +77,31 @@ PARAMS_BACKUP_PATH = "/data/media/params_backup.json"
 
 # UI
 UNIT_CYCLE = [1, 2, 5, 10, 50, 100]
+
+# 이전 위치에서 옮겨 올 사용자 설정 파일
+_LEGACY_STATE_FILES = (
+  "web_settings.json",
+  "setting_favorites.json",
+  "setting_profiles.json",
+  "git.json",
+  "tool_jobs.json",
+  "youtube_live.json",
+  "youtube_live_secret.json",
+)
+
+
+def migrate_legacy_carrot_state() -> None:
+  """저장소 안에 있던 설정을 CARROT_STATE_DIR로 복사한다. 새 위치에 없는 파일만 복사하므로 매번 실행해도 된다."""
+  try:
+    if os.path.abspath(CARROT_LEGACY_STATE_DIR) == os.path.abspath(CARROT_STATE_DIR):
+      return
+    if not os.path.isdir(CARROT_LEGACY_STATE_DIR):
+      return
+    os.makedirs(CARROT_STATE_DIR, exist_ok=True)
+    for name in _LEGACY_STATE_FILES:
+      src = os.path.join(CARROT_LEGACY_STATE_DIR, name)
+      dst = os.path.join(CARROT_STATE_DIR, name)
+      if os.path.isfile(src) and not os.path.exists(dst):
+        shutil.copy2(src, dst)
+  except Exception:
+    pass
