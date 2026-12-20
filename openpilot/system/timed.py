@@ -9,6 +9,7 @@ from openpilot.common.time_helpers import min_date, MAX_DATE, system_time_valid
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
 from openpilot.common.gps import get_gps_location_service
+from openpilot.system.zone_file import migrate_zone_link
 
 
 def set_time(new_time):
@@ -34,6 +35,12 @@ def main() -> NoReturn:
   """
 
   params = Params()
+  # 읽기 전용 영역을 가리키는 링크로 저장된 시간대를 일반 파일로 바꾼다
+  try:
+    migrate_zone_link()
+  except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+    cloudlog.exception("timezone: could not migrate localtime")
+
   gps_location_service = get_gps_location_service(params)
 
   pm = messaging.PubMaster(['clocks'])

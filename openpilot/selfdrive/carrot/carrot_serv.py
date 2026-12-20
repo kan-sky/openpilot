@@ -20,6 +20,7 @@ from openpilot.selfdrive.navd.helpers import Coordinate
 from openpilot.common.constants import CV
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
+from openpilot.system.zone_file import LOCALTIME_PATH, install_zone
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
 
 TURN_PASS_SPEED_DIST = 15.0  # 좌/우회전 통과속도 도달 지점 (교차로 중앙 기준, m)
@@ -1865,38 +1866,18 @@ class CarrotServ:
   def set_time(self, epoch_time, timezone):
     import datetime
     new_time = datetime.datetime.utcfromtimestamp(epoch_time)
-    localtime_path = "/data/etc/localtime"
-
-    no_timezone = False
-    try:
-      if os.path.getsize(localtime_path) == 0:
-        no_timezone = True
-    except (FileNotFoundError, OSError):
-      no_timezone = True
-
     diff = datetime.datetime.utcnow() - new_time
-    if abs(diff) < datetime.timedelta(seconds=10) and not no_timezone:
-      #print(f"Time diff too small: {diff}")
+    close = abs(diff) < datetime.timedelta(seconds=10)
+    if close and not LOCALTIME_PATH.is_symlink() and LOCALTIME_PATH.is_file() and LOCALTIME_PATH.stat().st_size:
       return
 
     print(f"Setting time to {new_time}, diff={diff}")
-    zoneinfo_path = f"/usr/share/zoneinfo/{timezone}"
-    if os.path.exists(localtime_path) or os.path.islink(localtime_path):
-        try:
-            subprocess.run(["sudo", "rm", "-f", localtime_path], check=True)
-            print(f"Removed existing file or link: {localtime_path}")
-        except subprocess.CalledProcessError as e:
-            print(f"Error removing {localtime_path}: {e}")
-            return
     try:
-        subprocess.run(["sudo", "ln", "-s", zoneinfo_path, localtime_path], check=True)
-        print(f"Timezone successfully set to: {timezone}")
-        # 앱이 보낸 타임존은 최고 우선순위로 기록 -> timed.py의 wifi/gps 추정이 덮어쓰지 않음
-        self.params.put("TimezoneName", timezone)
-        self.params.put("TimezoneSource", "app")
-    except subprocess.CalledProcessError as e:
-        print(f"Failed to set timezone to {timezone}: {e}")
-
+      install_zone(timezone)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+      print(f"Failed to set timezone to {timezone}: {e}")
+    if close:
+      return
 
     try:
       subprocess.run(f"TZ=UTC date -s '{new_time}'", shell=True, check=True)
