@@ -60,8 +60,8 @@ MERGE_BLINKER_HOLD_SEC = 1.5
 # Kans: 왼쪽 차선까지 이 거리(차폭의 절반)보다 가까워지면 넘어가는 중으로 보고 BSM이 켜져도 되돌리지 않는다
 MERGE_CANCEL_MIN_LINE_DIST = 0.9
 MERGE_LINE_CROSS_CONFIRM_SEC = 0.2
-# Kans: 주행 중 깜빡이 차선변경도 같은 방식으로 BSM이 꺼진 채 LaneChangeDelay초를 기다린다.
-# 뒤차 접근 속도로 계산한 거리를 다 확인하지 못했으면 이 시간까지 더 기다린다
+# Kans: 주행 중 깜빡이 차선변경은 BSM이 꺼진 채 LaneChangeDelay초가 지나면 바로 시작한다.
+# 본선 합류만 뒤차 접근 속도로 계산한 거리를 다 확인하지 못했으면 이 시간까지 더 기다린다
 LANE_CHANGE_EXTRA_WAIT_SEC = 1.0
 # Kans: 우측 진출(fork right) 자동 시작에 필요한 옆 공간. 방어벽/갓길 옆에서는 옆 폭이 조금만 흔들려도(0.6 m)
 # 열리는 것으로 보이므로, 차 한 대가 들어갈 폭이 실제로 열려야 시작한다 (가까운 곳 / 2초 앞)

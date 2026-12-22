@@ -74,10 +74,9 @@ class DesireHelper:
     self.merge_line_near_frames = 0
     self.merge_blinker_used = False  # 이번 깜빡이로 이미 왼쪽 차선변경을 했거나 운전자가 취소함
 
-    # 주행 중 깜빡이 차선변경의 옆/뒤 확인: 깜빡이 방향, BSM이 꺼진 채 지난 시간과 훑은 거리
+    # 주행 중 깜빡이 차선변경의 옆/뒤 확인: 깜빡이 방향, BSM이 꺼진 채 지난 시간
     self.driver_wait_blinker = BLINKER_NONE
     self.driver_clear_sec = 0.0
-    self.driver_clear_dist = 0.0
     self.driver_rear_clear = False
     self.fork_last_lane = False  # 분기 안내 중 맨 끝 차선(진출로 바로 옆)에 있었는지
     self.driver_change_guard = False  # 확인을 거쳐 시작한 차선변경 (BSM이 켜지면 취소 대상)
@@ -325,26 +324,21 @@ class DesireHelper:
       self.merge_line_crossed = True
     return line_dist
 
-  def _update_driver_wait(self, carstate, modeldata, carrotMan, radarState, driver_blinker_state):
+  def _update_driver_wait(self, carstate, modeldata, driver_blinker_state):
     # Kans: 주행 중 깜빡이 차선변경 - 깜빡이를 켠 뒤 그쪽 BSM이 꺼진 채로 기다린 시간을 잰다. 켜지면 처음부터 다시 잰다
     v_ego = carstate.vEgo
     if driver_blinker_state != self.driver_wait_blinker or driver_blinker_state not in (BLINKER_LEFT, BLINKER_RIGHT):
       self.driver_wait_blinker = driver_blinker_state
       self.driver_clear_sec = 0.0
-      self.driver_clear_dist = 0.0
     self.driver_rear_clear = False
     if driver_blinker_state in (BLINKER_LEFT, BLINKER_RIGHT):
       side = self._get_selected_side(driver_blinker_state)
-      leads = radarState.leadsLeft if driver_blinker_state == BLINKER_LEFT else radarState.leadsRight
-      closing, need_dist = self._rear_closing(v_ego, carrotMan.nRoadLimitSpeed * CV.KPH_TO_MS, leads)
       if side.bsd_detected_now and self.laneChangeBsd >= 0:
         self.driver_clear_sec = 0.0
-        self.driver_clear_dist = 0.0
       else:
         self.driver_clear_sec += DT_MDL
-        self.driver_clear_dist += closing * DT_MDL
-      self.driver_rear_clear = self.driver_clear_sec >= self.laneChangeDelay and (
-        self.driver_clear_dist >= need_dist or self.driver_clear_sec >= self.laneChangeDelay + LANE_CHANGE_EXTRA_WAIT_SEC)
+      # 설정한 시간이 지나면 바로 시작한다 (반올림 오차로 한 프레임 늦지 않게 반 프레임 여유)
+      self.driver_rear_clear = self.driver_clear_sec >= self.laneChangeDelay - DT_MDL / 2
 
     # 차선을 넘기 전에 BSM이 켜지면 취소한다. 깜빡이가 켜져 있으면 다시 확인하며 기다린다
     if self.lane_change_state != LaneChangeState.laneChangeStarting:
@@ -486,7 +480,7 @@ class DesireHelper:
     side = self._get_selected_side(blinker_state) if blinker_state in (BLINKER_LEFT, BLINKER_RIGHT) else None
 
     # 주행 중 깜빡이 차선변경: 교차로 회전 직전 안내(turn/atc)와 같은 방향이면 늦어지지 않게 기다리지 않는다
-    self._update_driver_wait(carstate, modeldata, carrotMan, radarState, driver_st)
+    self._update_driver_wait(carstate, modeldata, driver_st)
     nav_turn_types = ("turn left", "atc left") if driver_st == BLINKER_LEFT else ("turn right", "atc right")
     # 맨 끝 차선에서 진출로로 나갈 때도 옆/뒤에서 올 차가 없으므로 기다리지 않는다 (자동 진출과 같은 조건, BSM 확인은 유지)
     # 준비(prepare) 구간의 차선변경은 진출이 아니라 일반 차선변경이므로 기다린다.
@@ -715,7 +709,7 @@ class DesireHelper:
                 self.merge_line_crossed = False
                 self.merge_line_near_frames = 0
                 cloudlog.warning(f"[desire] lane change started: side={side.name} vEgo={v_ego:.1f} "
-                                 f"clearSec={self.driver_clear_sec:.1f} clearDist={self.driver_clear_dist:.1f}")
+                                 f"clearSec={self.driver_clear_sec:.1f}")
             else:
               # 차선변경 시작 조건:
               # - side.lane_change_available는 BSD+object 포함(요구사항)
