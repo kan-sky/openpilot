@@ -11,6 +11,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   MERGE_RAMP_MEMORY_SEC, MERGE_FRONT_GAP_SEC, MERGE_FRONT_GAP_MIN, MERGE_FRONT_YREL_MIN, MERGE_FRONT_YREL_MAX,
   MERGE_CLEAR_MIN_SEC, MERGE_REAR_REACT_SEC, MERGE_REAR_DECEL, MERGE_FLOW_MIN_LIMIT, MERGE_FLOW_MARGIN, MERGE_FLOW_MAX,
   MERGE_GEOMETRY_MIN_SPEED, MERGE_RAMP_LIMIT_KPH, MERGE_HIGHWAY_LIMIT_KPH, MERGE_BLINKER_HOLD_SEC, MERGE_CANCEL_MIN_LINE_DIST, MERGE_LINE_CROSS_CONFIRM_SEC,
+  LANE_CHANGE_EXTRA_WAIT_SEC, EXIT_MIN_SPACE, EXIT_LANE_EARLY_SEC, EXIT_LANE_EARLY_MAX_DIST,
   BLINKER_NONE, BLINKER_LEFT, BLINKER_RIGHT,
   DESIRES, TURN_DESIRES
 )
@@ -56,6 +57,7 @@ class DesireHelper:
     self.atc_active = 0  # 0: 없음, 1: ATC 동작, 2: 충돌
     self.atc_done_type = ""  # 차선변경을 마친 ATC 지시 (같은 지시가 끝날 때까지 재시도 안 함)
     self.atc_x_dist_last = 0  # 직전 프레임의 안내 지점까지 남은 거리
+    self.exit_early = False  # 진출로가 먼저 열려 준비(prepare) 구간에서 우측 진출을 시작함
     # 본선 합류: 램프 왼쪽 벽을 본 뒤 남은 프레임, 지금 합류할 램프 차선에 있는지
     self.merge_ramp_frames = 0
     self.merge_left_ready = False
@@ -71,6 +73,14 @@ class DesireHelper:
     self.merge_line_crossed = False
     self.merge_line_near_frames = 0
     self.merge_blinker_used = False  # 이번 깜빡이로 이미 왼쪽 차선변경을 했거나 운전자가 취소함
+
+    # 주행 중 깜빡이 차선변경의 옆/뒤 확인: 깜빡이 방향, BSM이 꺼진 채 지난 시간과 훑은 거리
+    self.driver_wait_blinker = BLINKER_NONE
+    self.driver_clear_sec = 0.0
+    self.driver_clear_dist = 0.0
+    self.driver_rear_clear = False
+    self.fork_last_lane = False  # 분기 안내 중 맨 끝 차선(진출로 바로 옆)에 있었는지
+    self.driver_change_guard = False  # 확인을 거쳐 시작한 차선변경 (BSM이 켜지면 취소 대상)
 
     # auto lane change
     self.auto_lane_change_enable = False
@@ -140,9 +150,21 @@ class DesireHelper:
       enabled = False
     return st, changed, enabled
 
-  def _update_atc_blinker(self, carrotMan, driver_blinker_state):
+  def _update_atc_blinker(self, carrotMan, driver_blinker_state, v_ego):
     atc_type = carrotMan.atcType
     atc_blinker_state = BLINKER_NONE
+
+    # Kans: 준비 구간이라도 새 진출로가 옆에 열려 이어지는 것이 확인되면 우측 진출을 바로 시작한다.
+    # 차선을 옮기면 열린 공간이 사라지므로 이 안내 지점이 끝날 때까지 유지한다
+    if atc_type != "fork right prepare" or carrotMan.xDistToTurn > self.atc_x_dist_last + 50:
+      self.exit_early = False
+    elif not self.exit_early and self.right.exit_lane_open and \
+         0 < carrotMan.xDistToTurn <= min(v_ego * EXIT_LANE_EARLY_SEC, EXIT_LANE_EARLY_MAX_DIST):
+      self.exit_early = True
+      cloudlog.warning(f"[desire atc] exit lane opened early: xDistToTurn={carrotMan.xDistToTurn} vEgo={v_ego:.1f} "
+                       f"distToEdge={self.right.dist_to_edge:.1f}/{self.right.dist_to_edge_far:.1f}")
+    if self.exit_early:
+      atc_type = "fork right"
 
     # 완료된 ATC 지시는 다른 지시로 바뀌면 해제 ("fork right" ↔ "fork right prepare"는 같은 지시)
     if self.atc_done_type and atc_type.replace(" prepare", "") != self.atc_done_type:
@@ -248,6 +270,8 @@ class DesireHelper:
 
     self.left.update_triggers()
     self.right.update_triggers()
+    self.left.update_exit()
+    self.right.update_exit()
 
     hold_frames = int(LAST_LANE_HOLD_SEC / DT_MDL)
     for s in (self.left, self.right):
@@ -282,6 +306,57 @@ class DesireHelper:
     self.lane_change_available_left = self.left.lane_change_available
     self.lane_change_available_right = self.right.lane_change_available
 
+  @staticmethod
+  def _rear_closing(v_ego, limit_ms, side_leads):
+    # Kans: 옆 차선 흐름(제한속도 + 여유, 레이더에 잡힌 그쪽 앞차가 더 빠르면 그 속도)으로 뒤차 접근 속도를 추정하고,
+    # 뒤차가 반응하고 완만하게 감속해서 내 속도에 맞추는 데 필요한 거리를 구한다
+    flow = limit_ms + MERGE_FLOW_MARGIN
+    for ld in side_leads:
+      if MERGE_FRONT_YREL_MIN < abs(ld.yRel) < MERGE_FRONT_YREL_MAX and ld.dRel > 0.0:
+        flow = max(flow, min(ld.vRel + v_ego, MERGE_FLOW_MAX))
+    closing = max(0.0, flow - v_ego)
+    return closing, closing * MERGE_REAR_REACT_SEC + closing ** 2 / (2 * MERGE_REAR_DECEL)
+
+  def _update_line_crossed(self, modeldata, direction):
+    # 차선변경 중 넘어갈 쪽 차선까지의 거리. 차폭 절반보다 가까운 상태가 이어지면 넘어가는 중으로 본다
+    line_dist = -modeldata.laneLines[1].y[0] if direction == LaneChangeDirection.left else modeldata.laneLines[2].y[0]
+    self.merge_line_near_frames = self.merge_line_near_frames + 1 if line_dist < MERGE_CANCEL_MIN_LINE_DIST else 0
+    if self.merge_line_near_frames >= int(MERGE_LINE_CROSS_CONFIRM_SEC / DT_MDL):
+      self.merge_line_crossed = True
+    return line_dist
+
+  def _update_driver_wait(self, carstate, modeldata, carrotMan, radarState, driver_blinker_state):
+    # Kans: 주행 중 깜빡이 차선변경 - 깜빡이를 켠 뒤 그쪽 BSM이 꺼진 채로 기다린 시간을 잰다. 켜지면 처음부터 다시 잰다
+    v_ego = carstate.vEgo
+    if driver_blinker_state != self.driver_wait_blinker or driver_blinker_state not in (BLINKER_LEFT, BLINKER_RIGHT):
+      self.driver_wait_blinker = driver_blinker_state
+      self.driver_clear_sec = 0.0
+      self.driver_clear_dist = 0.0
+    self.driver_rear_clear = False
+    if driver_blinker_state in (BLINKER_LEFT, BLINKER_RIGHT):
+      side = self._get_selected_side(driver_blinker_state)
+      leads = radarState.leadsLeft if driver_blinker_state == BLINKER_LEFT else radarState.leadsRight
+      closing, need_dist = self._rear_closing(v_ego, carrotMan.nRoadLimitSpeed * CV.KPH_TO_MS, leads)
+      if side.bsd_detected_now and self.laneChangeBsd >= 0:
+        self.driver_clear_sec = 0.0
+        self.driver_clear_dist = 0.0
+      else:
+        self.driver_clear_sec += DT_MDL
+        self.driver_clear_dist += closing * DT_MDL
+      self.driver_rear_clear = self.driver_clear_sec >= self.laneChangeDelay and (
+        self.driver_clear_dist >= need_dist or self.driver_clear_sec >= self.laneChangeDelay + LANE_CHANGE_EXTRA_WAIT_SEC)
+
+    # 차선을 넘기 전에 BSM이 켜지면 취소한다. 깜빡이가 켜져 있으면 다시 확인하며 기다린다
+    if self.lane_change_state != LaneChangeState.laneChangeStarting:
+      self.driver_change_guard = False
+    elif self.driver_change_guard:
+      line_dist = self._update_line_crossed(modeldata, self.lane_change_direction)
+      side = self.left if self.lane_change_direction == LaneChangeDirection.left else self.right
+      if side.bsd_detected_now and self.laneChangeBsd >= 0 and not self.merge_line_crossed:
+        self.driver_change_guard = False
+        self.lane_change_state = LaneChangeState.preLaneChange
+        cloudlog.warning(f"[desire] lane change canceled by BSM: side={side.name} vEgo={v_ego:.1f} lineDist={line_dist:.2f}")
+
   def _update_merge_request(self, carstate, modeldata, carrotMan, radarState, driver_blinker_state, lateral_active):
     # Kans: 본선 합류 - 운전자가 왼쪽 깜빡이를 켜면 합류 요청으로 보고, 그때부터 뒤쪽을 확인한다
     v_ego = carstate.vEgo
@@ -311,11 +386,8 @@ class DesireHelper:
                          f"clearSec={self.merge_clear_sec:.1f} clearDist={self.merge_clear_dist:.1f}")
 
     # 접근 속도: 본선 흐름이 내 속도보다 얼마나 빠른지
-    flow = max(carrotMan.nRoadLimitSpeed * CV.KPH_TO_MS, MERGE_FLOW_MIN_LIMIT) + MERGE_FLOW_MARGIN
-    for ld in radarState.leadsLeft:
-      if MERGE_FRONT_YREL_MIN < ld.yRel < MERGE_FRONT_YREL_MAX and ld.dRel > 0.0:
-        flow = max(flow, min(ld.vRel + v_ego, MERGE_FLOW_MAX))
-    closing = max(0.0, flow - v_ego)
+    limit_ms = max(carrotMan.nRoadLimitSpeed * CV.KPH_TO_MS, MERGE_FLOW_MIN_LIMIT)
+    closing, need_dist = self._rear_closing(v_ego, limit_ms, radarState.leadsLeft)
 
     # 깜빡이를 켠 뒤로 BSM이 계속 꺼져 있던 시간과 그동안 훑은 거리. BSM이 켜지면 처음부터 다시 잰다
     blindspot = self.left.bsd_detected_now and self.laneChangeBsd >= 0
@@ -325,22 +397,18 @@ class DesireHelper:
     else:
       self.merge_clear_sec += DT_MDL
       self.merge_clear_dist += closing * DT_MDL
-    need_dist = closing * MERGE_REAR_REACT_SEC + closing ** 2 / (2 * MERGE_REAR_DECEL)
     self.merge_rear_clear = self.merge_clear_sec >= MERGE_CLEAR_MIN_SEC and self.merge_clear_dist >= need_dist
 
     # 합류 도중 BSM이 켜지면 차선을 넘기 전에만 취소하고, 깜빡이가 켜져 있으면 다시 확인하며 기다린다
     if self.merge_started and self.lane_change_state == LaneChangeState.laneChangeStarting:
-      line_dist = -modeldata.laneLines[1].y[0]
-      self.merge_line_near_frames = self.merge_line_near_frames + 1 if line_dist < MERGE_CANCEL_MIN_LINE_DIST else 0
-      if self.merge_line_near_frames >= int(MERGE_LINE_CROSS_CONFIRM_SEC / DT_MDL):
-        self.merge_line_crossed = True
+      line_dist = self._update_line_crossed(modeldata, LaneChangeDirection.left)
       if blindspot and not self.merge_line_crossed:
         self.merge_started = False
         self.lane_change_state = LaneChangeState.preLaneChange
         cloudlog.warning(f"[desire atc] merge left canceled by BSM: vEgo={v_ego:.1f} lineDist={line_dist:.2f}")
 
     if self.merge_request and not self.merge_started and self.frame % 10 == 0:
-      cloudlog.warning(f"[desire atc] merge left checking rear: vEgo={v_ego:.1f} flow={flow:.1f} bsm={blindspot} "
+      cloudlog.warning(f"[desire atc] merge left checking rear: vEgo={v_ego:.1f} closing={closing:.1f} bsm={blindspot} "
                        f"clearSec={self.merge_clear_sec:.1f} clearDist={self.merge_clear_dist:.1f} needDist={need_dist:.1f} "
                        f"laneChangeAvail={self.left.lane_change_available} frontBlocked={self.merge_front_blocked}")
 
@@ -400,7 +468,7 @@ class DesireHelper:
 
     # blinkers
     driver_st, driver_changed, driver_enabled = self._update_driver_blinker(carstate)
-    atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st)
+    atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, v_ego)
 
     # 본선 합류 요청 중에는 깜빡이가 잠깐 꺼져도(원터치) 운전자 깜빡이가 켜진 것으로 본다
     self._update_merge_request(carstate, modeldata, carrotMan, radarState, driver_st, lateral_active)
@@ -413,6 +481,26 @@ class DesireHelper:
 
     # 선택된 side (FSM은 이 side만 참고)
     side = self._get_selected_side(blinker_state) if blinker_state in (BLINKER_LEFT, BLINKER_RIGHT) else None
+
+    # 주행 중 깜빡이 차선변경: 교차로 회전 직전 안내(turn/atc)와 같은 방향이면 늦어지지 않게 기다리지 않는다
+    self._update_driver_wait(carstate, modeldata, carrotMan, radarState, driver_st)
+    nav_turn_types = ("turn left", "atc left") if driver_st == BLINKER_LEFT else ("turn right", "atc right")
+    # 맨 끝 차선에서 진출로로 나갈 때도 옆/뒤에서 올 차가 없으므로 기다리지 않는다 (자동 진출과 같은 조건, BSM 확인은 유지)
+    # 준비(prepare) 구간의 차선변경은 진출이 아니라 일반 차선변경이므로 기다린다.
+    # 진출로가 열리면 맨 끝 차선이 아닌 것으로 보이므로, 안내가 끝날 때까지 기억한다
+    if self.atc_type not in ("fork left", "fork right"):
+      self.fork_last_lane = False
+    elif self._was_last_lane(self.left if self.atc_type == "fork left" else self.right) or \
+         (self.atc_type == "fork right" and self.right.exit_lane_open):
+      self.fork_last_lane = True
+    exit_from_last_lane = atc_enabled and self.fork_last_lane and \
+                          self.atc_type == ("fork left" if driver_st == BLINKER_LEFT else "fork right")
+    # 우측 진출 중에 같은 방향 깜빡이를 켜도 자동 진출과 똑같이 진행한다
+    if exit_from_last_lane and self.atc_type == "fork right" and not self.merge_request:
+      driver_enabled = False
+    driver_wait_mode = (driver_enabled and self.laneChangeDelay > 0 and not self.merge_request and
+                        not self.merge_started and self.atc_type not in nav_turn_types and not exit_from_last_lane)
+
     atc_lane_change_requested = (
       atc_enabled and
       self.atc_type in ("fork left", "fork right", "atc left", "atc right")
@@ -442,7 +530,13 @@ class DesireHelper:
     )
     atc_lane_change_only = atc_lane_change_requested and not driver_enabled
     # Kans: 본선 합류를 기다리는 동안(뒤쪽 확인/측면 차량) 사전 desire를 주면 모델이 혼자 본선 쪽으로 붙으므로 막는다.
-    self.atc_pre_desire_blocked = atc_fork_waiting or merge_waiting or (
+    # 주행 중 깜빡이 차선변경을 기다릴 때도 같다. 저속에서 옮겨 갈 차선이 없으면(교차로 회전) 사전 desire를 유지한다
+    driver_wait_blocked = driver_wait_mode and side is not None and \
+                          (v_ego >= ATC_TURN_MAX_SPEED or side.lane_change_available_geom)
+    # 우측 진출: 옆도 앞도 방어벽/갓길로 막혀 있는 동안은 사전 desire로 벽 쪽에 붙지 않게 한다
+    exit_wall = (atc_lane_change_only and self.atc_type == "fork right" and side is not None and
+                 max(side.dist_to_edge, side.dist_to_edge_far) < EXIT_MIN_SPACE)
+    self.atc_pre_desire_blocked = atc_fork_waiting or merge_waiting or driver_wait_blocked or exit_wall or (
       atc_lane_change_manual_only and (atc_not_outermost or atc_turn_high_speed)
     )
     # Do not treat a blocked->available retry as permission to cross solid/unknown lines.
@@ -461,11 +555,16 @@ class DesireHelper:
         auto_lane_change_trigger = side.lane_change_available
       else:
         # 기존 조건: edge_available + (trigger or appeared) + not side_object_detected
+        # 우측 진출은 들어갈 폭이 실제로 열려야 하고, 새 차선이 이미 열려 이어지면 벌어지는 신호가 없어도 시작한다
+        if self.atc_type == "fork right":
+          side_opened = side.exit_lane_open or (side.exit_space_ready and side.exit_trigger_frames > 0)
+        else:
+          side_opened = side.lane_available_trigger or side.lane_appeared
         auto_lane_change_trigger = (
           self.auto_lane_change_enable and
           (not atc_lane_change_manual_only) and
           (side.edge_available or side.edge_seen_in_window) and
-          (side.lane_available_trigger or side.lane_appeared) and
+          side_opened and
           (not side.side_object_detected) and
           (side.bsd_hold_counter == 0)
         )
@@ -562,7 +661,7 @@ class DesireHelper:
 
             # 맨 끝 차선이 아니면, ATC 자동 차선변경 비활성
             # (원본 유지: 차선 존재하거나 geom 가능하면 auto off, 아니면 on)
-            self.auto_lane_change_enable = self._was_last_lane(side)
+            self.auto_lane_change_enable = self._was_last_lane(side) or (self.atc_type == "fork right" and side.exit_lane_open)
             self.next_lane_change = False
 
         elif self.lane_change_state == LaneChangeState.preLaneChange:
@@ -594,7 +693,8 @@ class DesireHelper:
 
             # Arm automatic ATC only after this side has actually become the last lane.
             # Keep it latched so a newly appearing lane can start the maneuver later.
-            if atc_lane_change_only and self._was_last_lane(side):
+            # 새 진출로는 바깥 차선선까지 함께 나타나므로 맨 끝 차선이 아닌 것으로 보인다. 새로 열린 차선이면 인정한다
+            if atc_lane_change_only and (self._was_last_lane(side) or (self.atc_type == "fork right" and side.exit_lane_open)):
               self.auto_lane_change_enable = True
 
             if not desire_enabled or (below_lane_change_speed and not atc_lane_change_only):
@@ -604,6 +704,15 @@ class DesireHelper:
               # 본선 합류: 뒤쪽 확인이 끝나고 왼쪽 옆/앞이 비어야만 시작 (토크로 건너뛰지 않음)
               if self.merge_rear_clear and side.lane_change_available and not self.merge_front_blocked:
                 self.lane_change_state = LaneChangeState.laneChangeStarting
+            elif driver_wait_mode and not self.next_lane_change:
+              # 주행 중 깜빡이 차선변경: 옆/뒤 확인이 끝나야 시작 (토크로 건너뛰지 않음)
+              if self.driver_rear_clear and (side.lane_change_available or atc_line_release):
+                self.lane_change_state = LaneChangeState.laneChangeStarting
+                self.driver_change_guard = True
+                self.merge_line_crossed = False
+                self.merge_line_near_frames = 0
+                cloudlog.warning(f"[desire] lane change started: side={side.name} vEgo={v_ego:.1f} "
+                                 f"clearSec={self.driver_clear_sec:.1f} clearDist={self.driver_clear_dist:.1f}")
             else:
               # 차선변경 시작 조건:
               # - side.lane_change_available는 BSD+object 포함(요구사항)
