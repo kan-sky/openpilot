@@ -613,7 +613,11 @@ class DesireHelper:
                          BLINKER_RIGHT if self.atc_type == "turn right" else BLINKER_NONE
       driver_turn_confirm = (driver_enabled and blinker_state == nav_turn_blinker and
                              v_ego < ATC_TURN_MAX_SPEED and not trailer_maneuver_blocked)
-      if driver_turn_confirm:
+      # 이미 회전을 시작했으면 남은거리가 흔들리거나 회전 준비(atc left/right) 구간에 들어가도 차선변경으로 되돌리지 않는다
+      turn_hold_type = "atc left" if blinker_state == BLINKER_LEFT else "atc right"
+      turn_hold = (self.maneuver_type == "turn" and new_type == "lane_change" and
+                   self.atc_type == turn_hold_type and v_ego < ATC_TURN_MAX_SPEED)
+      if driver_turn_confirm or turn_hold:
         new_type = "turn"
 
       if trailer_maneuver_blocked and new_type in ("lane_change", "turn"):
