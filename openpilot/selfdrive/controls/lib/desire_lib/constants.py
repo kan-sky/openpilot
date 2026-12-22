@@ -39,6 +39,26 @@ MERGE_FRONT_GAP_MIN = 10.0
 # Kans: 본선 합류 - 목표 차로로 보는 왼쪽 트랙의 옆 거리 범위 (램프가 굽어 본선과 떨어져 있어 일반 측면 판단보다 넓게)
 MERGE_FRONT_YREL_MIN = 1.5
 MERGE_FRONT_YREL_MAX = 7.0
+# Kans: 본선 합류는 운전자가 왼쪽 깜빡이를 켜야 진행한다. BSM은 바로 옆/뒤만 보므로, 깜빡이를 켠 뒤 BSM이 꺼진 채로
+# 접근 속도(본선 흐름 - 내 속도)로 훑은 거리가 뒤차가 반응(REACT_SEC)하고 완만하게 감속(REAR_DECEL)해서
+# 속도를 맞추는 데 필요한 거리보다 커질 때까지 기다린다. 최소 MERGE_CLEAR_MIN_SEC
+MERGE_CLEAR_MIN_SEC = 3.0
+MERGE_REAR_REACT_SEC = 1.5
+MERGE_REAR_DECEL = 1.5
+# Kans: 본선 흐름 속도 = 제한속도(최소 MERGE_FLOW_MIN_LIMIT) + 여유. 레이더의 본선 차가 더 빠르면 그 속도(상한 있음)
+MERGE_FLOW_MIN_LIMIT = 70 * CV.KPH_TO_MS
+MERGE_FLOW_MARGIN = 10 * CV.KPH_TO_MS
+MERGE_FLOW_MAX = 120 * CV.KPH_TO_MS
+# Kans: 내비가 합류 구간을 알려주기 전이거나 알려주지 않아도(램프와 본선 제한속도가 같을 때) 이 속도 이상이고
+# 제한속도가 램프(40) 또는 고속(화)도로(70 이상)면 램프 형상만으로 합류로 본다. 30/50/60 시내도로는 제외
+MERGE_GEOMETRY_MIN_SPEED = 35 * CV.KPH_TO_MS
+MERGE_RAMP_LIMIT_KPH = 40
+MERGE_HIGHWAY_LIMIT_KPH = 70
+# Kans: 깜빡이가 꺼진 뒤에도 이 시간 동안은 합류 요청으로 본다 (원터치 깜빡이)
+MERGE_BLINKER_HOLD_SEC = 1.5
+# Kans: 왼쪽 차선까지 이 거리(차폭의 절반)보다 가까워지면 넘어가는 중으로 보고 BSM이 켜져도 되돌리지 않는다
+MERGE_CANCEL_MIN_LINE_DIST = 0.9
+MERGE_LINE_CROSS_CONFIRM_SEC = 0.2
 
 BLINKER_NONE = 0
 BLINKER_LEFT = 1
