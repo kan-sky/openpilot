@@ -1546,17 +1546,17 @@
     {
       "group": "조향일반",
       "name": "LaneChangeDelay",
-      "title": "차선변경 지연시간x0.1s(0)",
-      "descr": "방향지시등을 켜고 설정시간 후 차선변경합니다.",
+      "title": "차선변경 대기시간x0.1s(40)",
+      "descr": "방향지시등을 켠 뒤 후측방경고(BSM)가 꺼진 채로 설정시간이 지나면 차선변경합니다. 뒤차 접근 속도에 따라 최대 1초 더 기다리고, 차선을 넘기 전에 BSM이 켜지면 취소합니다. 0: 바로 변경",
       "egroup": "LAT",
-      "etitle": "LaneChange delayx0.1s(0)",
-      "edescr": "Changes lanes after the set time once the turn signal is activated",
+      "etitle": "LaneChange waitx0.1s(40)",
+      "edescr": "Changes lanes once the blind spot stays clear for the set time after the turn signal is on. Waits up to 1s more depending on closing speed and cancels if the blind spot lights up before crossing the line. 0: immediate",
       "cgroup": "转向",
       "ctitle": "变道延迟 x0.1s(0)",
       "cdescr": "开启转向灯后在设定时间后变道",
       "min": 0,
       "max": 100,
-      "default": 0,
+      "default": 40,
       "unit": 10
     },
     {

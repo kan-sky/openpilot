@@ -59,6 +59,25 @@ MERGE_BLINKER_HOLD_SEC = 1.5
 # Kans: 왼쪽 차선까지 이 거리(차폭의 절반)보다 가까워지면 넘어가는 중으로 보고 BSM이 켜져도 되돌리지 않는다
 MERGE_CANCEL_MIN_LINE_DIST = 0.9
 MERGE_LINE_CROSS_CONFIRM_SEC = 0.2
+# Kans: 주행 중 깜빡이 차선변경도 같은 방식으로 BSM이 꺼진 채 LaneChangeDelay초를 기다린다.
+# 뒤차 접근 속도로 계산한 거리를 다 확인하지 못했으면 이 시간까지 더 기다린다
+LANE_CHANGE_EXTRA_WAIT_SEC = 1.0
+# Kans: 우측 진출(fork right) 자동 시작에 필요한 옆 공간. 방어벽/갓길 옆에서는 옆 폭이 조금만 흔들려도(0.6 m)
+# 열리는 것으로 보이므로, 차 한 대가 들어갈 폭이 실제로 열려야 시작한다 (가까운 곳 / 2초 앞)
+EXIT_MIN_SPACE = 2.0
+EXIT_MIN_SPACE_FAR = 1.5
+EXIT_SPACE_CONFIRM_SEC = 0.15
+# Kans: 벌어지는 신호는 순간적이므로, 공간이 조금 늦게 확인돼도 이 시간 동안은 유효한 것으로 본다
+EXIT_TRIGGER_HOLD_SEC = 1.0
+# Kans: 곧바로 이어지는 진출로(고가도로 진입 등) - 맨 끝 차선이던 내 차 옆에 한 차선이 새로 열려 앞까지 이어지면
+# 이 시간만 확인하고 시작한다. 원래 있던 옆 차선은 최근에 맨 끝 차선이었던 적이 없으므로 해당하지 않는다
+EXIT_LANE_CONFIRM_SEC = 1.0
+EXIT_LANE_MEMORY_SEC = 10.0
+EXIT_LANE_EDGE_MAX = 2.9
+EXIT_LANE_EDGE_SUSTAIN_SEC = 4.0  # 그늘 등으로 잠깐 도로 끝처럼 보인 원래 옆 차선은 제외
+# Kans: 새 진출로가 확인되면 준비(prepare) 구간이라도 이 시간거리(상한 있음)부터 시작한다
+EXIT_LANE_EARLY_SEC = 6.0
+EXIT_LANE_EARLY_MAX_DIST = 110.0
 
 BLINKER_NONE = 0
 BLINKER_LEFT = 1

@@ -130,7 +130,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"FingerPrints", {PERSISTENT | CLEAR_ON_MANAGER_START, STRING}},
     {"StoppingAccel", {PERSISTENT, INT, "-100"}},
     {"LaneChangeBsd", {PERSISTENT, INT, "1"}},
-    {"LaneChangeDelay", {PERSISTENT, INT, "0"}},
+    {"LaneChangeDelay", {PERSISTENT, INT, "40"}},
     {"LaneChangeNeedTorque", {PERSISTENT, INT, "0"}},
     {"LaneLineCheck", {PERSISTENT, INT, "0"}},
     {"AChangeCostStarting", {PERSISTENT, INT, "10"}},

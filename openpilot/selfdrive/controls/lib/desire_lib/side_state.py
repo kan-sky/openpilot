@@ -6,7 +6,11 @@ from openpilot.common.realtime import DT_MDL
 
 from .lane_math import calculate_lane_width
 from .hysteresis import ExistCounter
-from .constants import EDGE_AVAILABLE_MEMORY_DIST, LANE_WIDTH_KR, OUTERMOST_LANE_SUSTAIN_SEC
+from .constants import (
+  EDGE_AVAILABLE_MEMORY_DIST, LANE_WIDTH_KR, OUTERMOST_LANE_SUSTAIN_SEC,
+  EXIT_MIN_SPACE, EXIT_MIN_SPACE_FAR, EXIT_SPACE_CONFIRM_SEC, EXIT_TRIGGER_HOLD_SEC,
+  EXIT_LANE_CONFIRM_SEC, EXIT_LANE_MEMORY_SEC, EXIT_LANE_EDGE_MAX, EXIT_LANE_EDGE_SUSTAIN_SEC,
+)
 
 
 SIDE_LEAD_CLOSE_DREL = 5.0
@@ -57,6 +61,15 @@ class SideState:
   adjacent_outermost: bool = False
   # Kans: 마지막으로 맨 끝 차선이었던 뒤 남은 유지 프레임
   last_lane_hold_frames: int = 0
+
+  # Kans: 진출로 판단 - 들어갈 폭이 열렸는지, 맨 끝 차선이던 내 차 옆에 새 차선이 열려 이어지는지
+  exit_space_frames: int = 0
+  exit_space_ready: bool = False
+  exit_trigger_frames: int = 0
+  exit_edge_near_frames: int = 0
+  exit_memory_frames: int = 0
+  exit_lane_frames: int = 0
+  exit_lane_open: bool = False
 
   # smoothing
   lane_width_queue: deque = field(default_factory=lambda: deque(maxlen=int(1.0 / DT_MDL)))
@@ -330,6 +343,28 @@ class SideState:
     # Limit distant edges so intersections do not over-trigger lane_appeared.
     appeared_now = self.lane_exist_count.counter >= int(0.2 / DT_MDL)
     self.lane_appeared = (self.lane_appeared or appeared_now) and (self.dist_to_edge < 4.0)
+
+  def update_exit(self):
+    space = self.dist_to_edge >= EXIT_MIN_SPACE and self.dist_to_edge_far >= EXIT_MIN_SPACE_FAR
+    self.exit_space_frames = self.exit_space_frames + 1 if space else 0
+    self.exit_space_ready = self.exit_space_frames >= int(EXIT_SPACE_CONFIRM_SEC / DT_MDL)
+
+    if self.lane_available_trigger or self.lane_appeared:
+      self.exit_trigger_frames = int(EXIT_TRIGGER_HOLD_SEC / DT_MDL)
+    else:
+      self.exit_trigger_frames = max(0, self.exit_trigger_frames - 1)
+
+    # 옆 차선 없이 도로 끝이 가까운 상태가 이어졌으면 맨 끝 차선이었던 것으로 기억한다
+    edge_near = self.lane_exist_count.counter <= 0 and self.dist_to_edge < EXIT_LANE_EDGE_MAX
+    self.exit_edge_near_frames = self.exit_edge_near_frames + 1 if edge_near else 0
+    if self.exit_edge_near_frames >= int(EXIT_LANE_EDGE_SUSTAIN_SEC / DT_MDL):
+      self.exit_memory_frames = int(EXIT_LANE_MEMORY_SEC / DT_MDL)
+    else:
+      self.exit_memory_frames = max(0, self.exit_memory_frames - 1)
+
+    opened = self.exit_memory_frames > 0 and min(self.dist_to_edge, self.dist_to_edge_far) >= LANE_WIDTH_KR
+    self.exit_lane_frames = self.exit_lane_frames + 1 if opened else 0
+    self.exit_lane_open = self.exit_lane_frames >= int(EXIT_LANE_CONFIRM_SEC / DT_MDL)
 
   def commit_last(self):
     self.lane_available_last = self.lane_available
