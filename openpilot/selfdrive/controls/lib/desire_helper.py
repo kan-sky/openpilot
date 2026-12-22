@@ -397,7 +397,10 @@ class DesireHelper:
     else:
       self.merge_clear_sec += DT_MDL
       self.merge_clear_dist += closing * DT_MDL
-    self.merge_rear_clear = self.merge_clear_sec >= MERGE_CLEAR_MIN_SEC and self.merge_clear_dist >= need_dist
+    # 대기시간은 일반 깜빡이 차선변경과 같은 설정(LaneChangeDelay)을 쓰고, 본선 흐름보다 느려 거리가 모자라면 조금만 더 기다린다
+    wait_sec = max(MERGE_CLEAR_MIN_SEC, self.laneChangeDelay)
+    self.merge_rear_clear = self.merge_clear_sec >= wait_sec and (
+      self.merge_clear_dist >= need_dist or self.merge_clear_sec >= wait_sec + LANE_CHANGE_EXTRA_WAIT_SEC)
 
     # 합류 도중 BSM이 켜지면 차선을 넘기 전에만 취소하고, 깜빡이가 켜져 있으면 다시 확인하며 기다린다
     if self.merge_started and self.lane_change_state == LaneChangeState.laneChangeStarting:

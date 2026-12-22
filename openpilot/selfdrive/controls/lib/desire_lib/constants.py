@@ -41,8 +41,9 @@ MERGE_FRONT_YREL_MIN = 1.5
 MERGE_FRONT_YREL_MAX = 7.0
 # Kans: 본선 합류는 운전자가 왼쪽 깜빡이를 켜야 진행한다. BSM은 바로 옆/뒤만 보므로, 깜빡이를 켠 뒤 BSM이 꺼진 채로
 # 접근 속도(본선 흐름 - 내 속도)로 훑은 거리가 뒤차가 반응(REACT_SEC)하고 완만하게 감속(REAR_DECEL)해서
-# 속도를 맞추는 데 필요한 거리보다 커질 때까지 기다린다. 최소 MERGE_CLEAR_MIN_SEC
-MERGE_CLEAR_MIN_SEC = 3.0
+# 속도를 맞추는 데 필요한 거리보다 커질 때까지 기다린다. 기본 대기는 LaneChangeDelay(최소 MERGE_CLEAR_MIN_SEC)이고,
+# 거리를 다 확인하지 못해도 LANE_CHANGE_EXTRA_WAIT_SEC까지만 더 기다린다
+MERGE_CLEAR_MIN_SEC = 2.0
 MERGE_REAR_REACT_SEC = 1.5
 MERGE_REAR_DECEL = 1.5
 # Kans: 본선 흐름 속도 = 제한속도(최소 MERGE_FLOW_MIN_LIMIT) + 여유. 레이더의 본선 차가 더 빠르면 그 속도(상한 있음)
