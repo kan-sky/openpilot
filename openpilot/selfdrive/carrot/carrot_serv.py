@@ -23,6 +23,9 @@ from openpilot.common.gps import get_gps_location_service
 from openpilot.system.zone_file import LOCALTIME_PATH, install_zone
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
 
+# Kans: 분기 통과속도 하한. 현재속도를 목표로 쓰면 신호대기 등으로 느려진 뒤 안내 지점까지 속도를 올리지 못한다
+# (안내 지점 50 m 앞에서 약 15 km/h에 묶임). 굽은 길 감속은 vturn/route가 따로 한다
+FORK_MIN_SPEED_KPH = 35.0
 TURN_PASS_SPEED_DIST = 15.0  # 좌/우회전 통과속도 도달 지점 (교차로 중앙 기준, m)
 
 # Kans: 로터리 속도
@@ -1274,6 +1277,7 @@ class CarrotServ:
       elif is_lane_change:
         # 포크/분기/램프: 현재속도 기반 감속
         turn_speed = max(30.0, apply_speed)
+        fork_speed = max(FORK_MIN_SPEED_KPH, fork_speed)
 
     stop_speed = 1
     turn_dist_for_speed = self.autoTurnControlTurnEnd * turn_speed / 3.6 # 5
