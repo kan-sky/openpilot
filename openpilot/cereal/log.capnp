@@ -1134,6 +1134,7 @@ struct ModelDataV2 {
   modelExecutionTime @15 :Float32;
   rawPredictions @16 :Data;
   big @27 :Bool;
+  nooStatus @28 :UInt8;  # 0: 사용 안 함, 1: K-model Nav(지도 없음), 2: K-model Nav(지도 사용), 3: CD210으로 복귀
 
   # predicted future position, orientation, etc..
   position @4 :XYZTData;

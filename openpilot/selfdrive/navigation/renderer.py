@@ -9,6 +9,11 @@ from functools import lru_cache
 
 import numpy as np
 
+try:
+  from openpilot.selfdrive.navigation.rasterizer_pyx import draw_segments as native_draw_segments
+except ImportError:
+  native_draw_segments = None
+
 from openpilot.selfdrive.navigation.pmtiles import PMTiles
 from openpilot.selfdrive.navigation.route import cumulative_distance, nearest_segment
 from openpilot.selfdrive.navigation.vector_tile import Road, decode_roads
@@ -95,6 +100,12 @@ def draw_segments(image: np.ndarray, starts: np.ndarray, ends: np.ndarray, radii
   Max blending (the default) makes draw order irrelevant; overlay replaces the pixels beneath.
   """
   radii = np.broadcast_to(np.asarray(radii, dtype=np.float64), (len(starts),))
+  if native_draw_segments is not None:
+    # Kans: 같은 결과를 내는 C 구현. 파이썬 구현은 기기의 작은 코어에서 지도 주기를 맞추기 어렵다
+    native_draw_segments(image, np.ascontiguousarray(starts, dtype=np.float64), np.ascontiguousarray(ends, dtype=np.float64),
+                         np.ascontiguousarray(radii), intensity, overlay,
+                         np.ones((len(starts), 2), dtype=np.uint8) if caps is None else np.ascontiguousarray(caps, dtype=np.uint8))
+    return
   reach = radii[:, None] + 1
   low = np.maximum(np.floor(np.minimum(starts, ends) - reach), 0).astype(int)
   high = np.minimum(np.ceil(np.maximum(starts, ends) + reach), [image.shape[1] - 1, image.shape[0] - 1]).astype(int)

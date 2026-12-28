@@ -1852,6 +1852,7 @@ class CarrotServ:
 
       instruction.allManeuvers = maneuvers
     elif sm.alive['navInstruction'] and sm.valid['navInstruction']:
+      inst.valid = True
       inst.navInstructionCarrot = sm['navInstruction']
 
     pm.send('navInstructionCarrot', inst)

@@ -62,6 +62,10 @@ def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
 def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("NavigationEnabled")
 
+# Kans: K-model Nav를 고른 경우에만 모델용 지도를 그린다
+def noo_model(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return started and params.get_int("NooModel") > 0
+
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
@@ -122,6 +126,7 @@ procs = [
 
   # Kans: 캐럿 네비 연동
   PythonProcess("navd", "openpilot.selfdrive.navd.navd", only_onroad),
+  PythonProcess("noo_mapsd", "openpilot.selfdrive.navigation.noo_mapsd", noo_model),
   PythonProcess("carrot_navi", "openpilot.selfdrive.carrot.carrot_navi", always_run, restart_if_crash=True),
   PythonProcess("carrot_man", "openpilot.selfdrive.carrot.carrot_man", always_run, restart_if_crash=True),
   PythonProcess("carrot_server", "openpilot.selfdrive.carrot.carrot_server", always_run),

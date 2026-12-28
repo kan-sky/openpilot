@@ -39,10 +39,13 @@ compiler = Dir('#tinygrad_repo/examples/openpilot').abspath
 # build on all cores
 taskset = 'taskset -c 0-7 ' if arch == 'comma_arm64' else ''
 
-def compile_model(onnx_path, pkl_path):
+def compile_model(onnx_path, pkl_path, optional=False):
   onnx_path, target_pkl_path = File(onnx_path).abspath, File(pkl_path).abspath
   cmd = (f'{tg_flags} {mac_brew_string} {taskset}python3 "{compiler}/compile_onnx.py" '
          f'"{onnx_path}" "{target_pkl_path}" --out-of-band --benchmark-runs 1')
+  if optional:
+    # 선택 모델은 컴파일에 실패해도 빌드를 막지 않는다. 빈 파일이면 modeld가 기본 모델을 쓴다
+    cmd = f'({cmd}) || : > "{target_pkl_path}"'
   lenv.Command(
     target_pkl_path,
     tinygrad_files + [onnx_path, Value(cmd)],
@@ -51,6 +54,7 @@ def compile_model(onnx_path, pkl_path):
 
 compile_model('models/dmonitoring_model.onnx', 'models/dmonitoring_model_tinygrad.pkl')
 compile_model('models/driving_supercombo.onnx', 'models/driving_tinygrad.pkl')
+compile_model('models/k_model.onnx', 'models/k_model_tinygrad.pkl', optional=True)
 
 model_w, model_h = MEDMODEL_INPUT_SIZE
 for cam_w, cam_h in camera_configs:

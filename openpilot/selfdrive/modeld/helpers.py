@@ -12,6 +12,8 @@ def modeld_pkl_path(chestnut: bool):
   prefix = 'big_' if chestnut else ''
   return MODELS_DIR / f'{prefix}driving_tinygrad.pkl'
 
+NOO_PKL_PATH = MODELS_DIR / 'k_model_tinygrad.pkl'
+
 def load_oob(path, chestnut=False):
   from tinygrad import Context
   device = 'USB+AMD:LLVM' if chestnut else 'QCOM' if AGNOS else 'METAL' if sys.platform == 'darwin' else 'CPU:LLVM'

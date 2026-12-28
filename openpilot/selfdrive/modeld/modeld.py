@@ -43,7 +43,8 @@ from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, 
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
-from openpilot.selfdrive.modeld.helpers import MODELS_DIR, chestnut_present, chestnut_compiled, modeld_pkl_path, load_oob, wait_for_chestnut
+from openpilot.selfdrive.modeld.helpers import MODELS_DIR, chestnut_present, chestnut_compiled, modeld_pkl_path, load_oob, wait_for_chestnut, NOO_PKL_PATH
+from openpilot.selfdrive.navigation.map_input import MapInput
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
@@ -51,6 +52,12 @@ LAT_SMOOTH_SECONDS = 0.0
 LONG_SMOOTH_SECONDS = 0.3
 MIN_LAT_CONTROL_SPEED = 0.3
 BIG_MODEL_TIMEOUT = 60
+
+# Kans: K-model Nav 속도 기준(초). 50ms마다 카메라 프레임이 오므로 이보다 느리면 기본 모델(CD210)을 쓴다
+NOO_MAX_START_TIME = 0.044
+NOO_MAX_RUN_TIME = 0.047
+NOO_MAX_FRAME_DROP = 0.008
+NOO_BENCH_RUNS = 40
 
 
 # Kans: 조향 스무딩(LatSmoothSec) - 모델 1초 뒤 횡위치 불확실성(std) 기반 동적 스무딩
@@ -194,8 +201,8 @@ def compile_copy(tensor: Tensor) -> Callable[[], Tensor]:
 class ModelState:
   prev_desire: np.ndarray  # for tracking the rising edge of the pulse
 
-  def __init__(self, cam_w: int, cam_h: int, chestnut: bool):
-    jits = load_oob(modeld_pkl_path(chestnut), chestnut)
+  def __init__(self, cam_w: int, cam_h: int, chestnut: bool, pkl_path=None):
+    jits = load_oob(pkl_path or modeld_pkl_path(chestnut), chestnut)
     self.model_device = jits['input_specs']['new_img'][2]
     self.input_shapes = {name: (shape, np.dtype(dtype)) for name, (shape, dtype, _) in jits['input_specs'].items()}
     self.state_pairs = {name: f'next_{name}' for name in self.input_shapes if f'next_{name}' in jits['metadata']['output_shapes']}
@@ -254,6 +261,10 @@ class ModelState:
     self.prev_desire[:] = inputs['desire_pulse']
     self.npy['traffic_convention'][:] = inputs['traffic_convention']
     self.npy['action_t'][:] = inputs['action_t']
+    # Kans: 내비 입력이 없거나 끊기면 0을 넣어 이전 지도가 남지 않게 한다
+    for name in ('nav_map', 'navigation'):
+      if name in self.npy:
+        self.npy[name][:] = inputs.get(name, 0)
 
     self.copy_inputs()
     self.input_queues['new_img'] = self.run_warp(**self.warp_inputs)
@@ -283,6 +294,56 @@ class ModelState:
       self.input_queues[key].assign(0).realize()
     self.prev_desire[:] = 0
 
+  # Kans: 빈 화면으로 반복 실행해 걸린 시간(중간값, 초)을 재고 모델 기록을 비운다
+  def benchmark(self, runs: int) -> float:
+    dummy_frames = {k: np.zeros(self.frame_copy_size, dtype=np.uint8) for k in self.vision_input_names}
+    transforms = dict.fromkeys(self.vision_input_names, np.eye(3, dtype=np.float32))
+    dims = {'desire_pulse': ModelConstants.DESIRE_LEN, 'traffic_convention': 2, 'action_t': 2}
+    times = []
+    for _ in range(runs):
+      st = time.perf_counter()
+      output = self.run(dummy_frames, transforms, {k: np.zeros(v, dtype=np.float32) for k, v in dims.items()})
+      times.append(time.perf_counter() - st)
+      if not np.all(np.isfinite(output['plan'])):
+        raise RuntimeError("model output not finite")
+    self.packed_input[:] = 0
+    for key in self.state_pairs:
+      shape, dtype = self.input_shapes[key]
+      self.input_queues[key] = Tensor(np.zeros(shape, dtype=dtype), device=self.model_device).realize()
+    self.prev_desire[:] = 0
+    return float(np.median(times[len(times) // 4:]))
+
+
+# Kans: K-model Nav를 읽고 속도를 잰다. 쓸 수 없으면 None을 돌려주고 기본 모델로 주행한다
+def load_noo_model(cam_w: int, cam_h: int, params: Params) -> ModelState | None:
+  if params.get_bool("NooModelLoading"):
+    # 지난번에 읽다가 modeld가 통째로 죽었다. 다시 고를 때까지 쓰지 않는다
+    params.remove("NooModelLoading")
+    params.put_int("NooModel", 0)
+    params.put("NooModelStatus", "CD210: K-model Nav crashed while loading, turned off")
+    cloudlog.error("noo model crashed while loading, turned off")
+    return None
+
+  model = None
+  params.put_bool("NooModelLoading", True, block=True)
+  try:
+    config_realtime_process(7, 54)  # 주행할 때와 같은 조건에서 속도를 잰다
+    noo = ModelState(cam_w, cam_h, False, NOO_PKL_PATH)
+    if noo.input_shapes['nav_map'][0] != (1, 1, 256, 256) or noo.input_shapes['navigation'][0] != (1, 47):
+      raise ValueError("unexpected navigation inputs")
+    run_time = noo.benchmark(NOO_BENCH_RUNS)
+    if run_time <= NOO_MAX_START_TIME:
+      model = noo
+    status = f"{'K-model Nav' if model is not None else 'CD210: K-model Nav too slow'} {run_time * 1000:.1f}ms"
+  except Exception as e:
+    cloudlog.exception("noo model load failed")
+    status = f"CD210: K-model Nav load failed ({type(e).__name__})"
+  finally:
+    params.remove("NooModelLoading")
+  params.put("NooModelStatus", status)
+  cloudlog.warning(f"noo model: {status}")
+  return model
+
 
 def main(demo=False):
   cloudlog.warning("modeld init")
@@ -293,7 +354,9 @@ def main(demo=False):
     from tinygrad.runtime.ops_amd import AMDDevice
     AMDDevice.wait_timeout_ms = 3000
   params = Params()
-  params.put_bool("ChestnutLoading", CHESTNUT)
+  use_noo_model = not CHESTNUT and params.get_int("NooModel") > 0
+  # Kans: 모델 두 개를 읽는 동안에도 통신 오류 대신 모델 로딩 안내가 나오게 한다
+  params.put_bool("ChestnutLoading", CHESTNUT or use_noo_model)
   params.remove("ChestnutActive")
 
   gc.disable()
@@ -353,6 +416,9 @@ def main(demo=False):
   if model is None:
     model = small_model
   assert model is not None
+  noo_model = load_noo_model(cam_w, cam_h, params) if use_noo_model else None
+  if noo_model is not None:
+    model = noo_model
   params.put_bool("ChestnutLoading", False)
   cloudlog.warning(f"models loaded in {time.monotonic() - st:.1f}s, modeld starting")
 
@@ -362,7 +428,8 @@ def main(demo=False):
   pub_socks = ["modelV2", "drivingModelData", "cameraOdometry"] + (["chestnutGpuState"] if CHESTNUT else [])
   pm = PubMaster(pub_socks)
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay", "carrotMan", "radarState"])
+                  "carControl", "controlsState", "lateralDelay", "carrotMan", "radarState",
+                  "navInstructionCarrot"])
 
   publish_state = PublishState()
   params = Params()
@@ -393,6 +460,8 @@ def main(demo=False):
   prev_action = log.ModelDataV2.Action()
 
   DH = DesireHelper()
+  nav_input = MapInput() if noo_model is not None else None
+  noo_time_filter = FirstOrderFilter(0., 2., DT_MDL, initialized=False)
 
   # Kans: LatSmoothSec / SteerActuatorDelay(0.01초 단위)는 1초마다 읽음
   lat_smooth_seconds = LAT_SMOOTH_SECONDS
@@ -436,12 +505,15 @@ def main(demo=False):
       meta_extra = meta_main
 
     sm.update(0)
+    nav_inputs = nav_input.update(sm) if nav_input is not None and model is noo_model else {}
+    use_nav_map = 'nav_map' in nav_inputs
     desire = DH.desire
     # Kans: DH.desire는 laneChangeStarting에서야 laneChangeLeft/Right가 되므로,
     # 차선변경 FSM이 off를 벗어나는 즉시(preLaneChange 포함) 모델에 미리 desire를 준다.
     # 교차로 회전에서는 이 사전 desire가 회전 desire와 이어져야 모델이 회전을 유지한다 (rlog20 성공 / rlog23 실패).
     # 사전 desire 시작 시점은 carrot_serv의 AutoTurnAtcDistLeft/Right(atc left/right 구간 길이)로 조정
-    if DH.lane_change_state != log.LaneChangeState.off and \
+    # 지도를 볼 때는 모델이 경로대로 도므로 사전 desire를 주지 않는다
+    if not use_nav_map and DH.lane_change_state != log.LaneChangeState.off and \
        not (DH.lane_change_state == log.LaneChangeState.preLaneChange and DH.atc_pre_desire_blocked):
       if DH.lane_change_direction == log.LaneChangeDirection.left:
         desire = log.Desire.laneChangeLeft
@@ -482,6 +554,9 @@ def main(demo=False):
     vec_desire = np.zeros(ModelConstants.DESIRE_LEN, dtype=np.float32)
     if desire >= 0 and desire < ModelConstants.DESIRE_LEN:
       vec_desire[desire] = 1
+    if use_nav_map:
+      # Kans: 회전/차로유지 desire는 지도가 대신하고 차선변경 desire만 남긴다
+      vec_desire[[log.Desire.turnLeft, log.Desire.turnRight, log.Desire.keepLeft, log.Desire.keepRight]] = 0
 
     # tracked dropped frames
     vipc_dropped_frames = max(0, meta_main.frame_id - last_vipc_frame_id - 1)
@@ -504,6 +579,7 @@ def main(demo=False):
       'traffic_convention': traffic_convention,
       'action_t': np.array([lat_action_t, long_action_t], dtype=np.float32),
     }
+    inputs.update(nav_inputs)
 
     mt1 = time.perf_counter()
     try:
@@ -511,6 +587,14 @@ def main(demo=False):
                        run_count % round(ModelConstants.MODEL_RUN_FREQ / SERVICE_LIST['chestnutGpuState'].frequency) == 0)
       model_output = model.run(bufs, transforms, inputs, chestnut_state.send if send_chestnut else None)
     except Exception:
+      if model is noo_model and small_model is not None:
+        # Kans: K-model Nav 실행 오류는 기본 모델로 이어서 주행
+        cloudlog.exception("noo model failed, fall back to CD210")
+        params.put("NooModelStatus", "CD210: K-model Nav failed while driving")
+        model = small_model
+        run_count = 0
+        last_vipc_frame_id = meta_main.frame_id
+        continue
       if not model.chestnut:
         raise
       # fallback to small model
@@ -540,6 +624,7 @@ def main(demo=False):
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
                      frame_drop_ratio, meta_main.timestamp_eof, model_execution_time, extrinsics_calibration_seen)
       modelv2_send.modelV2.big = model.chestnut
+      modelv2_send.modelV2.nooStatus = 0 if not use_noo_model else 3 if model is not noo_model else 2 if use_nav_map else 1
 
       desire_state = modelv2_send.modelV2.meta.desireState
       l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]
@@ -567,6 +652,16 @@ def main(demo=False):
       pm.send('drivingModelData', drivingdata_send)
       pm.send('cameraOdometry', posenet_send)
     last_vipc_frame_id = meta_main.frame_id
+
+    # Kans: 주행 중 K-model Nav가 계속 느리거나 프레임을 놓치면 지연 경고(1%)가 뜨기 전에 기본 모델로 돌아간다
+    if model is noo_model and small_model is not None:
+      noo_time = noo_time_filter.update(model_execution_time)
+      if (noo_time > NOO_MAX_RUN_TIME and run_count > 60) or frame_drop_ratio > NOO_MAX_FRAME_DROP:
+        status = f"CD210: K-model Nav too slow while driving {noo_time * 1000:.1f}ms drop {frame_drop_ratio * 100:.1f}%"
+        cloudlog.error(f"noo model: {status}")
+        params.put("NooModelStatus", status)
+        model = small_model
+        run_count = 0
 
 if __name__ == "__main__":
   try:

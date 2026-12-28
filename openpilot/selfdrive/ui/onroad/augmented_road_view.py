@@ -47,6 +47,8 @@ RECORD_BTN_H = 90
 RECORD_BTN_FONT_SIZE = 40
 TPMS_NORMAL_COLOR = rl.Color(255, 255, 255, 220)
 TPMS_LOW_COLOR = rl.Color(255, 90, 90, 220)
+# modelV2.nooStatus: 1 지도 없음, 2 지도 보고 주행, 3 기본 모델로 복귀
+NOO_STATUS_TEXT = {1: ("K-NAV", rl.WHITE), 2: ("K-NAV MAP", rl.Color(80, 230, 120, 255)), 3: ("CD210", rl.Color(255, 165, 0, 255))}
 
 
 class AugmentedRoadView(CameraView):
@@ -333,6 +335,10 @@ class AugmentedRoadView(CameraView):
       vision_only = False
     if vision_only:
       self._border_text("  VISION ONLY", rect.x + rect.width / 2 + lane_w / 2, bottom_y, "left", rl.Color(255, 165, 0, 255))
+    # K-model Nav를 골랐을 때 실제로 쓰는 모델 표시 (차선폭 왼쪽)
+    noo_text, noo_color = NOO_STATUS_TEXT.get(sm["modelV2"].nooStatus, ("", rl.WHITE))
+    if noo_text:
+      self._border_text(noo_text + "  ", rect.x + rect.width / 2 - lane_w / 2, bottom_y, "right", noo_color)
     self._border_text(self._network_address, rect.x + rect.width - margin, bottom_y, "right")
 
   def _switch_stream_if_needed(self, sm):

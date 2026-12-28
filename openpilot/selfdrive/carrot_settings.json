@@ -355,6 +355,7 @@
           "en": "Vehicle Aux",
           "zh": "车辆辅助",
           "params": [
+            "NooModel",
             "SpeedFromPCM"
           ]
         }
@@ -1366,6 +1367,22 @@
       "min": 0,
       "max": 2,
       "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "시작",
+      "name": "NooModel",
+      "title": "내비 주행 모델(NOO)",
+      "descr": "0: CD210(기본), 1: K-model Nav\n 내비 경로를 지도로 보고 도는 실험용 모델입니다. 다음 시동부터 적용됩니다.\n 느리면 자동으로 CD210을 씁니다. Mapbox 공개 키와 인터넷이 필요합니다.",
+      "egroup": "START",
+      "etitle": "Navigation driving model (NOO)",
+      "edescr": "0: CD210 (default), 1: K-model Nav (experimental). Applied from the next start. Falls back to CD210 if too slow. Needs a Mapbox public key and internet.",
+      "cgroup": "启动设置",
+      "ctitle": "导航驾驶模型 (NOO)",
+      "cdescr": "0: CD210 (默认), 1: K-model Nav (实验)。下次启动生效。过慢时自动使用 CD210。需要 Mapbox 公钥和网络。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
       "unit": 1
     },
     {

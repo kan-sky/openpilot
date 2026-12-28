@@ -6,6 +6,10 @@ import numpy as np
 from openpilot.selfdrive.navigation.pmtiles import read_varint
 
 
+MAPBOX_ROAD_CLASSES = ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link',
+                       'tertiary', 'tertiary_link', 'street', 'street_limited', 'service', 'track')
+
+
 @dataclass
 class Road:
   points: np.ndarray  # fractions of the tile, x right / y down
@@ -96,7 +100,7 @@ def decode_roads(data: bytes) -> list[Road]:
       continue
     layer_fields = list(fields(layer))
     name = next((v.decode('utf-8') for n, w, v in layer_fields if n == 1 and w == 2), '')
-    if name != 'roads':
+    if name not in ('roads', 'road'):
       continue
     version = next((v for n, w, v in layer_fields if n == 15 and w == 0), 1)
     extent = next((v for n, w, v in layer_fields if n == 5 and w == 0), 4096)
@@ -126,6 +130,14 @@ def decode_roads(data: bytes) -> list[Road]:
         if tags[i] >= len(keys) or tags[i + 1] >= len(values):
           raise ValueError("MVT tag index out of bounds")
         properties[keys[tags[i]]] = values[tags[i + 1]]
+      if name == 'road':
+        # Kans: Mapbox Streets v8은 kind 대신 class/structure를 쓴다. 차가 다니는 도로만 남긴다 (철도, 보행로 등 제외)
+        detail = properties.get('class') or ''
+        if detail in MAPBOX_ROAD_CLASSES:
+          structure = properties.get('structure')
+          roads.extend(Road(points / extent, 'minor_road', detail, structure == 'tunnel', structure == 'bridge')
+                       for points in decode_lines(geometry))
+        continue
       kind = properties.get('kind', '')
       if kind in ('highway', 'major_road', 'minor_road', 'other'):
         roads.extend(Road(points / extent, kind, properties.get('kind_detail', ''), properties.get('is_tunnel') is True,

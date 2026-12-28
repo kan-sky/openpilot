@@ -1,0 +1,8 @@
+Import('envCython', 'np_version')
+
+lenv = envCython.Clone()
+# 참조용 파이썬 구현과 반올림까지 같은 결과를 내도록 부동소수점 최적화를 끈다
+lenv.Append(CCFLAGS=['-fno-fast-math', '-ffp-contract=off'])
+source = lenv.Command('rasterizer_pyx.cpp', 'rasterizer_pyx.pyx', 'cython --cplus -3 -o $TARGET $SOURCE')
+lenv.Depends(source, np_version)
+lenv.Program('rasterizer_pyx.so', source)

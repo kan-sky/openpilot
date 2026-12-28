@@ -49,6 +49,7 @@ NAVI_DEBUG_PARAM = "CarrotNaviDebug"
 NAVI_IMAGE_PARAM = "CarrotNaviImage"
 NAVI_IMAGE_BASE64_MAX_CHARS = 6 * 1024 * 1024
 NAVI_ROUTE_MAX_POINTS = 4096
+NAV_ROUTE_RESEND_SEC = 5.0
 NAVI_ROUTE_SUMMARY_MAX_SCAN = 20000
 BROADCAST_INTERVAL = 1.0
 BROADCAST_REMOTE_INTERVAL = 0.2
@@ -286,6 +287,8 @@ class CarrotMan:
     self.navi_points_start_index = 0
     self.navi_points_active = False
     self.navd_active = False
+    self.nav_route_coords = []
+    self.nav_route_sent_at = 0.0
 
     self.carrot_navi_route_session_id = ""
     self.carrot_navi_route_sequence = -1
@@ -736,9 +739,23 @@ class CarrotMan:
     else:
       out_coords = list(coords)
 
+    self._publish_nav_route(out_coords)
+
+  def _publish_nav_route(self, coords):
+    self.nav_route_coords = coords
+    self.nav_route_sent_at = time.monotonic()
     msg = messaging.new_message("navRoute", valid=True)
-    msg.navRoute.coordinates = out_coords
+    msg.navRoute.coordinates = coords
     self.pm.send("navRoute", msg)
+
+  def _refresh_nav_route(self):
+    # Kans: 경로는 바뀔 때만 보내므로, 시동 후 늦게 켜지는 noo_mapsd도 받게 주기적으로 다시 보내고 안내가 끝나면 비운다
+    if not self.nav_route_coords or self.params.get_int("NooModel") <= 0:
+      return
+    if not self.navi_points_active:
+      self._publish_nav_route([])
+    elif time.monotonic() - self.nav_route_sent_at > NAV_ROUTE_RESEND_SEC:
+      self._publish_nav_route(self.nav_route_coords)
 
   def carrot_route(self):
     # Legacy route TCP server (7709). Disabled by default; carrotNavi.route is the normal tizi path.
@@ -1448,6 +1465,7 @@ class CarrotMan:
 
       vturn_speed = self.carrot_curve_speed(self.sm)
       coords, distances, route_speed = self.carrot_navi_route()
+      self._refresh_nav_route()
 
       remote_ip = self.remote_addr[0] if self.remote_addr is not None else ""
       self.carrot_serv.update_navi(remote_ip, self.sm, self.pm, vturn_speed, coords, distances, route_speed, self.gps_location_service)
