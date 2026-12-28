@@ -7,6 +7,7 @@ from opendbc.safety import DLC_TO_LEN
 from opendbc.safety.tests.test_defaults import TestDefaultRxHookBase
 
 GM_CAMERA_DIAG_ADDR = 0x24B
+GM_BCM_DIAG_ADDR = 0x241
 
 
 class TestElm327(TestDefaultRxHookBase):
@@ -37,6 +38,32 @@ class TestElm327(TestDefaultRxHookBase):
 
     # test GM camera diagnostic address with malformed length
     self.assertEqual(False, self._tx(common.make_msg(0, GM_CAMERA_DIAG_ADDR, dat=bytes([0x00] * 7))))
+
+  def test_gm_bcm_blinker_only(self):
+    allowed = {bytes.fromhex(d) for d in ("013E000000000000", "02AE000000000000", "07AE023030000000",
+                                          "07AE02C0C0000000", "07AE020000000000")}
+    for dat in allowed:
+      for bus in range(4):
+        self.assertEqual(bus == 0, self._tx(common.make_msg(bus, GM_BCM_DIAG_ADDR, dat=dat)))
+      self.assertFalse(self._tx(common.make_msg(0, GM_BCM_DIAG_ADDR, dat=dat[:7])))
+      # 한 바이트만 달라도 막혀야 한다
+      for i in range(8):
+        for v in range(0x100):
+          changed = dat[:i] + bytes([v]) + dat[i + 1:]
+          self.assertEqual(changed in allowed, self._tx(common.make_msg(0, GM_BCM_DIAG_ADDR, dat=changed)))
+
+    # 등 바이트 두 칸의 모든 조합
+    for mask in range(0x100):
+      for on in range(0x100):
+        dat = bytes([0x07, 0xAE, 0x02, mask, on, 0, 0, 0])
+        self.assertEqual(dat in allowed, self._tx(common.make_msg(0, GM_BCM_DIAG_ADDR, dat=dat)))
+
+    # 다른 제어 번호는 전부 차단
+    for cpid in range(0x100):
+      if cpid != 0x02:
+        for fill in (0x00, 0x30, 0xC0, 0xFF):
+          dat = bytes([0x07, 0xAE, cpid]) + bytes([fill] * 5)
+          self.assertFalse(self._tx(common.make_msg(0, GM_BCM_DIAG_ADDR, dat=dat)))
 
   def test_tx_hook_on_wrong_safety_mode(self):
     # No point, since we allow many diagnostic addresses
