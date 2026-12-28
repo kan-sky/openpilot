@@ -13,15 +13,6 @@
       placeholderFallback: "예: pk.eyJ...abc",
       inputType: "text",
     },
-    {
-      key: "secret",
-      param: "MapboxSecretKey",
-      titleKey: "mapbox_token_secret_title",
-      titleFallback: "Secret",
-      placeholderKey: "mapbox_secret_placeholder",
-      placeholderFallback: "예: sk.eyJ...abc",
-      inputType: "password",
-    },
   ];
 
   const state = {
@@ -71,10 +62,7 @@
   }
 
   function summaryStatus() {
-    return text("mapbox_token_status_summary", "Public {public} · Secret {secret}", {
-      public: appliedLabel("public"),
-      secret: appliedLabel("secret"),
-    });
+    return appliedLabel("public");
   }
 
   function fieldValue(type) {
