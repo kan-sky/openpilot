@@ -101,6 +101,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LongitudinalPersonalityMax", {PERSISTENT, INT, "3"}},
     {"MyDrivingMode", {PERSISTENT, INT, "3"}},
     {"SpeedFromPCM", {PERSISTENT, INT, "0"}},
+    {"AutoBlinker", {PERSISTENT, BOOL, "0"}},
     {"AccelForce", {PERSISTENT, INT, "1018"}},
     {"AutoEngage", {PERSISTENT, INT, "2"}},
     {"ResumeDelay", {PERSISTENT, INT, "6"}},

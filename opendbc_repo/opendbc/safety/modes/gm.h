@@ -3,6 +3,7 @@
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/gm_auto_hold.h"
+#include "opendbc/safety/modes/gm_bcm_blinker.h"
 
 // TODO: do checksum and counter checks. Add correct timestep, 0.1s for now.
 #define GM_COMMON_RX_CHECKS \
@@ -216,6 +217,11 @@ static bool gm_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  // 외부 깜빡이: BCM 진단은 깜빡이 프레임만 허용
+  if ((msg->addr == GM_BCM_DIAG_ADDR) && !gm_bcm_blinker_frame(msg)) {
+    tx = false;
+  }
+
   // GAS: safety check (interceptor)
   if (msg->addr == 0x200U) {
     if (longitudinal_interceptor_checks(msg)) {
@@ -258,7 +264,8 @@ static safety_config gm_init(uint16_t param) {
     {0x370, 0, 6, .check_relay = false},
     {0x200, 0, 6, .check_relay = false},
     {0x1E1, 0, 7, .check_relay = false},
-    {0xBD, 0, 7, .check_relay = false},  // pt bus
+    {0xBD, 0, 7, .check_relay = false},
+    {GM_BCM_DIAG_ADDR, 0, 8, .check_relay = false},  // pt bus
     {0xA1, 1, 7, .check_relay = false},
     {0x306, 1, 8, .check_relay = false},
     {0x308, 1, 7, .check_relay = false},

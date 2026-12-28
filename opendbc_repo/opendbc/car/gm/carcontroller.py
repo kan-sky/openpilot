@@ -8,6 +8,7 @@ from opendbc.car.lateral import apply_driver_steer_torque_limits
 from opendbc.car.gm import gmcan
 from opendbc.car.gm.auto_resume import GMAutoResume
 from opendbc.car.gm.auto_hold import GMAutoHold
+from opendbc.car.gm.auto_blinker import GMAutoBlinker
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.gm.ordinary_cc import ButtonCadence, PhysicalObservation, button_request as cc_button_request
 from opendbc.car.gm.values import CAR, DBC, CanBus, CarControllerParams, CruiseButtons, EV_CAR, GMFlags
@@ -76,6 +77,7 @@ class CarController(CarControllerBase):
     # Kans hook: 오토리쥼 모듈
     self.auto_resume = GMAutoResume(self.CP, self.params)
     self.auto_hold = GMAutoHold()  # Kans hook: 오토홀드 모듈
+    self.auto_blinker = GMAutoBlinker(self.CP)  # Kans hook: 외부 깜빡이 모듈
     self.btn_rc_pt = -1
     self.btn_rc_cam = -1
 
@@ -159,6 +161,9 @@ class CarController(CarControllerBase):
       self.apply_torque_last = apply_torque
       idx = self.lka_steering_cmd_counter % 4
       can_sends.append(gmcan.create_steering_control(self.packer_pt, CanBus.POWERTRAIN, apply_torque, idx, CC.latActive))
+
+    # Kans hook: 오파가 스스로 차선을 바꾸거나 회전할 때 외부 깜빡이 (auto_blinker.py)
+    can_sends += self.auto_blinker.update(CC, CS, self.frame)
 
     if self.cc_long:
       # 순정 CC: 가스/브레이크 없이 0x1E1 버튼으로 순정 크루즈 설정속도를 조절

@@ -48,6 +48,10 @@ def create_steering_control(packer, bus, apply_torque, idx, lkas_active):
   return packer.make_can_msg("ASCMLKASteeringCmd", bus, values)
 
 
+def create_bcm_diag(bus, dat):
+  return CanData(0x241, dat, bus)
+
+
 def create_adas_keepalive(bus):
   dat = b"\x00\x00\x00\x00\x00\x00\x00"
   return [CanData(0x409, dat, bus), CanData(0x40a, dat, bus)]

@@ -169,6 +169,23 @@ class TestGmAscmSafety(GmLongitudinalBase, TestGmSafetyBase):
   def SAFETY_PARAM(self):
     return self.EXTRA_SAFETY_PARAM
 
+  def test_bcm_blinker_only(self):
+    # BCM 진단(0x241)은 깜빡이 프레임만 바이트까지 같을 때 허용
+    allowed = {bytes.fromhex(d) for d in ("013E000000000000", "02AE000000000000", "07AE023030000000",
+                                          "07AE02C0C0000000", "07AE020000000000")}
+    for dat in allowed:
+      for bus in range(4):
+        self.assertEqual(bus == 0, self._tx(common.make_msg(bus, 0x241, dat=dat)))
+      for i in range(8):
+        for v in range(0x100):
+          changed = dat[:i] + bytes([v]) + dat[i + 1:]
+          self.assertEqual(changed in allowed, self._tx(common.make_msg(0, 0x241, dat=changed)))
+    # 운전자 조작이나 크루즈 상태와 관계없이 끄기와 돌려주기는 항상 나가야 한다
+    for controls_allowed in (True, False):
+      self.safety.set_controls_allowed(controls_allowed)
+      self.assertTrue(self._tx(common.make_msg(0, 0x241, dat=bytes.fromhex("07AE020000000000"))))
+      self.assertTrue(self._tx(common.make_msg(0, 0x241, dat=bytes.fromhex("02AE000000000000"))))
+
 
 class TestGmAscmEVSafety(TestGmAscmSafety, TestGmEVSafetyBase):
   pass
