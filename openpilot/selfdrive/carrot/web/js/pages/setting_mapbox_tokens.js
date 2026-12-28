@@ -1,7 +1,7 @@
 "use strict";
 
 (function () {
-  const MAPBOX_SECTION = "SYS_NET";
+  const MAPBOX_SECTION = "VEH_AUX";
   const CARD_ID = "mapboxTokenCard";
   const TOKEN_TYPES = [
     {
@@ -148,9 +148,9 @@
       renderCardContents(card);
     }
 
-    const mapboxStyleRow = settingsBody.querySelector('[data-setting-name="MapboxStyle"]');
-    const nextNode = mapboxStyleRow?.nextSibling || null;
-    if (card.parentElement !== settingsBody || card.previousSibling !== mapboxStyleRow) {
+    const anchorRow = settingsBody.querySelector('[data-setting-name="NooModel"]');
+    const nextNode = anchorRow?.nextSibling || null;
+    if (card.parentElement !== settingsBody || card.previousSibling !== anchorRow) {
       settingsBody.insertBefore(card, nextNode);
     }
     return card;
