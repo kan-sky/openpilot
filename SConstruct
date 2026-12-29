@@ -16,7 +16,15 @@ COMMA_HARDWARE = os.path.isfile('/AGNOS')
 
 SCons.Warnings.warningAsException(True)
 
-Decider('MD5-timestamp')
+# 기기는 부팅할 때마다 시계가 같은 시각에서 시작하고 SCons는 수정 시각을 초 단위로 비교한다.
+# 중간 산출물이 이전 부팅과 같은 초에 만들어지면 바뀌지 않은 것으로 보여 다음 단계를 건너뛰므로 산출물은 내용으로 비교한다
+def content_for_derived(dependency, target, prev_ni, repo_node=None):
+  if isinstance(dependency, SCons.Node.FS.File) and dependency.has_builder():
+    return dependency.changed_content(target, prev_ni, repo_node)
+  return dependency.changed_timestamp_then_content(target, prev_ni, repo_node)
+
+SetOption('max_drift', -1)  # 오래된 파일도 저장된 해시를 쓰지 않고 다시 계산
+Decider(content_for_derived)
 
 SetOption('num_jobs', max(1, int(os.cpu_count()/(1 if "CI" in os.environ else 2))))
 
