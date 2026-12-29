@@ -7,7 +7,7 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   LaneChangeState, LaneChangeDirection, TurnDirection,
-  LANE_CHANGE_SPEED_MIN, LANE_CHANGE_TIME_MAX, ATC_TURN_MAX_SPEED, LAST_LANE_HOLD_SEC, LANE_WIDTH_KR,
+  LANE_CHANGE_SPEED_MIN, LANE_CHANGE_TIME_MAX, ATC_TURN_MAX_SPEED, NAV_TURN_FAR_DIST, LAST_LANE_HOLD_SEC, LANE_WIDTH_KR,
   MERGE_RAMP_MEMORY_SEC, MERGE_FRONT_GAP_SEC, MERGE_FRONT_GAP_MIN, MERGE_FRONT_YREL_MIN, MERGE_FRONT_YREL_MAX,
   MERGE_CLEAR_MIN_SEC, MERGE_REAR_REACT_SEC, MERGE_REAR_DECEL, MERGE_FLOW_MIN_LIMIT, MERGE_FLOW_MARGIN, MERGE_FLOW_MAX,
   MERGE_GEOMETRY_MIN_SPEED, MERGE_RAMP_LIMIT_KPH, MERGE_HIGHWAY_LIMIT_KPH, MERGE_BLINKER_HOLD_SEC, MERGE_CANCEL_MIN_LINE_DIST, MERGE_LINE_CROSS_CONFIRM_SEC,
@@ -619,6 +619,13 @@ class DesireHelper:
                    self.atc_type == turn_hold_type and v_ego < ATC_TURN_MAX_SPEED)
       if driver_turn_confirm or turn_hold:
         new_type = "turn"
+
+      # 회전 지점이 아직 먼데 저속에서 깜빡이를 켜면 회전 desire가 나가, 모델이 약 5초 동안 중앙분리대 쪽으로 꺾으며 감속한다.
+      # 안내된 회전이 앞에 남아 있으므로 여기서는 회전하지 않는다
+      nav_turn_far = (self.atc_type == ("turn left prepare" if blinker_state == BLINKER_LEFT else "turn right prepare") and
+                      carrotMan.xDistToTurn > NAV_TURN_FAR_DIST)
+      if nav_turn_far and new_type == "turn" and self.maneuver_type != "turn":
+        new_type = "lane_change"
 
       if trailer_maneuver_blocked and new_type in ("lane_change", "turn"):
         new_type = "none"
