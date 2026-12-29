@@ -1773,6 +1773,7 @@ class CarrotServ:
     msg.carrotMan.xSpdCountDown = int(left_spd_sec)
     msg.carrotMan.xTurnInfo = int(self.xTurnInfo)
     msg.carrotMan.turnType = int(self.nTBTTurnType)
+    msg.carrotMan.turnDist = int(self.nTBTDist)
     msg.carrotMan.xDistToTurn = int(self.xDistToTurn)
     msg.carrotMan.xTurnCountDown = int(left_tbt_sec)
     msg.carrotMan.atcType = self.atcType

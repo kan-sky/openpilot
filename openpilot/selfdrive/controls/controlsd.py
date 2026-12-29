@@ -230,7 +230,7 @@ class Controls:
     hudControl.modelDesire = self.sm['modelV2'].meta.desire.raw
     if self.sm.alive['carrotMan']:
       cm = self.sm['carrotMan']
-      nav_side = self.nav_turn_blinker.update(cm.atcType, cm.xDistToTurn, CS.vEgo)
+      nav_side = self.nav_turn_blinker.update(cm.atcType, cm.xDistToTurn, cm.turnType, cm.turnDist, CS.vEgo, CS.steeringAngleDeg)
       rotary_side = self.rotary_exit_blinker.update(cm.turnType, cm.xDistToTurn, CS.vEgo, self.curvature)
       hudControl.navTurnBlinker = nav_side or rotary_side
 
