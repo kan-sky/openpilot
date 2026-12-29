@@ -32,6 +32,8 @@ LAST_LANE_HOLD_SEC = 3.0
 ATC_TURN_MAX_SPEED = 40 * CV.KPH_TO_MS
 # 같은 방향 회전 안내가 이보다 멀면 깜빡이를 켜도 아직 회전으로 보지 않는다 (m)
 NAV_TURN_FAR_DIST = 60.0
+# 핸들을 이미 회전 쪽으로 이만큼 돌렸으면 회전 지시를 새로 주지 않는다 (deg)
+TURN_LATE_ANGLE = 180.0
 # Kans: 진입 램프 본선 합류 - 램프 왼쪽 벽(차선 없이 도로 끝이 가까움)을 마지막으로 본 뒤 이 시간 안에만 자동 합류
 MERGE_RAMP_MEMORY_SEC = 10.0
 # Kans: 본선 합류 - 목표 차로 앞쪽 차량과의 간격. BSM은 옆/뒤만 보므로 앞쪽에서 조금씩 멀어지는 차(트럭 등)는

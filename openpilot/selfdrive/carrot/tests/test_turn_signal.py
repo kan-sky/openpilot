@@ -1,6 +1,8 @@
+import math
+
 import pytest
 
-from openpilot.selfdrive.carrot.turn_signal import NavTurnBlinker
+from openpilot.selfdrive.carrot.turn_signal import NavTurnBlinker, RotaryExitBlinker
 
 
 @pytest.mark.parametrize("atc_type, dist, kph, expected", [
@@ -26,3 +28,34 @@ def test_no_flicker_at_start():
   assert [blinker.update("turn right prepare", d, v / 3.6) for d, v in ((50, 40), (50, 25), (53, 20), (30, 20))] == [2, 2, 2, 2]
   assert blinker.update("turn left prepare", 60, 20 / 3.6) == 0  # 다음 안내로 바뀌면 끈다
   assert blinker.update("turn left prepare", 50, 0) == 0
+
+
+def test_rotary_exit():
+  blinker = RotaryExitBlinker()
+  steps = [(110, 0.005, 0), (100, -0.05, 0), (75, -0.06, 2), (55, -0.01, 2), (40, 0.02, 2), (25, 0.012, 2), (15, 0.001, 0), (5, 0.012, 0)]
+  assert [blinker.update(142, d, 7.0, c) for d, c, _ in steps] == [s for _, _, s in steps]
+  assert blinker.update(142, 150, 7.0, -0.03) == 0  # 다음 회전교차로
+  assert blinker.update(142, 70, 7.0, -0.03) == 2
+
+
+@pytest.mark.parametrize("left_curve", [0.0, -0.03])
+def test_rotary_right_exit(left_curve):
+  # 3시 출구: 진입 40도 우회전 -> 섬 옆 -> 출구 우회전 -> 직선. 안내 지점은 출구 40 m 뒤
+  blinker = RotaryExitBlinker()
+  v = 6.0
+  left_deg = math.degrees(-left_curve * 15)
+  path = [(40, 0.0), (20, math.radians(40) / 20), (15, left_curve), (20, math.radians(50 + left_deg) / 20), (40, 0.0)]
+  dist, out = sum(length for length, _ in path), []
+  for i, (length, curvature) in enumerate(path):
+    for _ in range(int(length / (v * 0.01))):
+      dist -= v * 0.01
+      out.append((i, blinker.update(133, dist, v, curvature)))
+  assert out[0][1] == 0
+  assert all(side == 2 for i, side in out if i == 3)  # 나가는 동안 켜져 있다
+  assert next(side for i, side in out if i == 2 and side) == 2  # 나가기 전에 켠다
+  assert all(side == 0 for i, side in out if i == 4)  # 나오면 바로 끈다
+
+
+def test_rotary_only():
+  assert RotaryExitBlinker().update(14, 30, 5.0, -0.05) == 0  # 유턴
+  assert RotaryExitBlinker().update(142, 60, 9.0, 0.0) == 0  # 진입 전

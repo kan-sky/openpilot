@@ -7,7 +7,7 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   LaneChangeState, LaneChangeDirection, TurnDirection,
-  LANE_CHANGE_SPEED_MIN, LANE_CHANGE_TIME_MAX, ATC_TURN_MAX_SPEED, NAV_TURN_FAR_DIST, LAST_LANE_HOLD_SEC, LANE_WIDTH_KR,
+  LANE_CHANGE_SPEED_MIN, LANE_CHANGE_TIME_MAX, ATC_TURN_MAX_SPEED, NAV_TURN_FAR_DIST, TURN_LATE_ANGLE, LAST_LANE_HOLD_SEC, LANE_WIDTH_KR,
   MERGE_RAMP_MEMORY_SEC, MERGE_FRONT_GAP_SEC, MERGE_FRONT_GAP_MIN, MERGE_FRONT_YREL_MIN, MERGE_FRONT_YREL_MAX,
   MERGE_CLEAR_MIN_SEC, MERGE_REAR_REACT_SEC, MERGE_REAR_DECEL, MERGE_FLOW_MIN_LIMIT, MERGE_FLOW_MARGIN, MERGE_FLOW_MAX,
   MERGE_GEOMETRY_MIN_SPEED, MERGE_RAMP_LIMIT_KPH, MERGE_HIGHWAY_LIMIT_KPH, MERGE_BLINKER_HOLD_SEC, MERGE_CANCEL_MIN_LINE_DIST, MERGE_LINE_CROSS_CONFIRM_SEC,
@@ -42,6 +42,7 @@ class DesireHelper:
     self.turn_desire_state = False
     self.desire_disable_count = 0
     self.turn_disable_count = 0
+    self.turn_late = False
 
     # per-side states
     self.left = SideState("left")
@@ -647,7 +648,14 @@ class DesireHelper:
       # ─ TURN mode ─
       if desire_enabled and self.maneuver_type == "turn" and self.enable_turn_desires:
         self.lane_change_state = LaneChangeState.off
-        if self.turn_disable_count > 0:
+        # 모델은 회전 지시를 받으면 약 5초 동안 기억한다. 저속에서 꺼진 조향이 회전 막바지에 다시 켜질 때 지시를 또 주면
+        # 회전을 마친 직선에서 한 번 더 돌려고 하다가 멈춘다. 이번 회전이 끝날 때까지 지시하지 않는다
+        turn_angle = carstate.steeringAngleDeg if blinker_state == BLINKER_LEFT else -carstate.steeringAngleDeg
+        if self.desire == log.Desire.none and turn_angle >= TURN_LATE_ANGLE and not self.turn_late:
+          self.turn_late = True
+          cloudlog.warning(f"[desire atc] turn desire skipped, already turning: angle={turn_angle:.0f} atcType={self.atc_type} "
+                           f"xDistToTurn={carrotMan.xDistToTurn} vEgo={v_ego:.1f}")
+        if self.turn_disable_count > 0 or self.turn_late:
           self.turn_direction = TurnDirection.none
           self.lane_change_direction = LaneChangeDirection.none
         else:
@@ -656,6 +664,7 @@ class DesireHelper:
 
       # ─ Lane change FSM ─
       else:
+        self.turn_late = False
         self.turn_direction = TurnDirection.none
 
         if self.lane_change_state == LaneChangeState.off:

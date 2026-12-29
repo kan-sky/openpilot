@@ -41,6 +41,7 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	szSdiDescr @26 : Text;
 	naviPaths @27 : Text;
 	leftSec @28 : Int32;
+	turnType @29 : Int32;  # 내비 안내 코드 (131~142 = 회전교차로)
 }
 
 struct CarrotNaviState @0xaedffd8f31e7b55d {

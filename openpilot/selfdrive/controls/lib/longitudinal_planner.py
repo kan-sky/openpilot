@@ -287,7 +287,8 @@ class LongitudinalPlanner:
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
     if self.auto_speed:
       output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e + curve_offset, curve_offset)
-      output_a_target_e2e = self.turn_speed_hold.update(carrot.nav_turn_side, sm['carState'].steeringAngleDeg, sm['modelV2'].velocity.x,
+      output_a_target_e2e = self.turn_speed_hold.update(carrot.nav_turn_side, v_ego, sm['controlsState'].curvature,
+                                                        sm['carState'].steeringAngleDeg, sm['modelV2'].velocity.x,
                                                         output_a_target_e2e, output_should_stop_e2e)
       output_should_stop_e2e = self.update_e2e_stop(output_should_stop_e2e, reset_state)
     output_v_target_now_e2e = sm['modelV2'].action.desiredVelocity

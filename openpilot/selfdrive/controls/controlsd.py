@@ -22,7 +22,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
-from openpilot.selfdrive.carrot.turn_signal import NavTurnBlinker
+from openpilot.selfdrive.carrot.turn_signal import NavTurnBlinker, RotaryExitBlinker
 
 State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
@@ -60,6 +60,7 @@ class Controls:
 
     self.LoC = LongControl(self.CP)
     self.nav_turn_blinker = NavTurnBlinker()
+    self.rotary_exit_blinker = RotaryExitBlinker()
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
@@ -229,7 +230,9 @@ class Controls:
     hudControl.modelDesire = self.sm['modelV2'].meta.desire.raw
     if self.sm.alive['carrotMan']:
       cm = self.sm['carrotMan']
-      hudControl.navTurnBlinker = self.nav_turn_blinker.update(cm.atcType, cm.xDistToTurn, CS.vEgo)
+      nav_side = self.nav_turn_blinker.update(cm.atcType, cm.xDistToTurn, CS.vEgo)
+      rotary_side = self.rotary_exit_blinker.update(cm.turnType, cm.xDistToTurn, CS.vEgo, self.curvature)
+      hudControl.navTurnBlinker = nav_side or rotary_side
 
     hudControl.rightLaneVisible = True
     hudControl.leftLaneVisible = True

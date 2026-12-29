@@ -11,6 +11,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper
 from openpilot.common.utils import retry
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.ui.blinker_sound import BlinkerSound
 
 from openpilot.system import micd
 from openpilot.common.hardware import HARDWARE
@@ -134,6 +135,7 @@ class Soundd:
     self.selfdrive_timeout_alert = False
     self.pending_stop = False
     self.carrot_count_down = 0
+    self.blinker_sound = BlinkerSound(SAMPLE_RATE)
 
     self.spl_filter_weighted = FirstOrderFilter(0, 2.5, FILTER_DT, initialized=False)
 
@@ -191,7 +193,9 @@ class Soundd:
   def callback(self, data_out: np.ndarray, frames: int, time, status) -> None:
     if status:
       cloudlog.warning(f"soundd stream over/underflow: {status}")
-    data_out[:frames, 0] = self.get_sound_data(frames)
+    data = self.get_sound_data(frames)
+    # Kans: 긴급 경고 중에는 깜빡이 소리를 내지 않는다
+    data_out[:frames, 0] = self.blinker_sound.mix(data, self.current_volume, self.current_alert in critical_max_sounds)
 
   def update_alert(self, new_alert):
     if new_alert != AudibleAlert.none and new_alert not in self.loaded_sounds:
@@ -257,7 +261,7 @@ class Soundd:
     import sounddevice as sd
     micd.patch_sounddevice(sd)
 
-    sm = messaging.SubMaster(['selfdriveState', 'soundPressure', 'carrotMan'])
+    sm = messaging.SubMaster(['selfdriveState', 'soundPressure', 'carrotMan', 'carState'])
 
     with self.get_stream(sd) as stream:
       rk = Ratekeeper(20)
@@ -273,6 +277,7 @@ class Soundd:
             self.current_volume = self.calculate_volume(float(self.spl_filter_weighted.x))
 
         self.get_audible_alert(sm)
+        self.blinker_sound.update(sm['carState'].autoBlinker if sm.alive['carState'] else 0)
 
         if self.current_alert in critical_max_sounds:
           elapsed = time.monotonic() - self.ramp_start_time
