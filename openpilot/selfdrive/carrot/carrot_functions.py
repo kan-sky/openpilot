@@ -7,7 +7,7 @@ import numpy as np
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import MyMovingAverage
-from openpilot.selfdrive.carrot.traffic_stop import TrafficStopModelLeadMatcher, is_traffic_stop_entry_allowed
+from openpilot.selfdrive.carrot.traffic_stop import TrafficStopModelLeadMatcher, is_model_slowing_to_stop, is_traffic_stop_entry_allowed
 from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from openpilot.selfdrive.selfdrived.events import Events
 from openpilot.common.swaglog import cloudlog
@@ -45,6 +45,7 @@ class TrafficState(Enum):
 A_CRUISE_MAX_BP_CARROT = [0., 10 * CV.KPH_TO_MS, 40 * CV.KPH_TO_MS, 60 * CV.KPH_TO_MS, 80 * CV.KPH_TO_MS, 110 * CV.KPH_TO_MS, 140 * CV.KPH_TO_MS]
 
 DRIVER_START_TIME = 3.0  # s
+NAV_TURN_NEAR_DIST = 100.0  # m: 이 안에 좌/우회전 안내가 있으면 회전 감속을 정지로 보지 않는다
 
 
 class CarrotPlanner:
@@ -72,6 +73,7 @@ class CarrotPlanner:
     self.stop_distance = 6.0
     self.fakeCruiseDistance = 0.0
     self.xState = XState.cruise
+    self.nav_turn_near = False
     self.xStop = 0.0
     self.actual_stop_distance = 0.0
     #self.debugLongText = ""
@@ -240,7 +242,7 @@ class CarrotPlanner:
       # 속도에 따른 정지선탐지 거리(120~160m)
       stopSign = (model_x < d_rel - 2.5 and
                   model_x < np.interp(v[0] * 3.6, [30, 60, 80], [90, 120.0, 140]) and
-                  ((model_v < 2.2) or (model_v < v[0] * 0.6)) and
+                  is_model_slowing_to_stop(model_v, v[0], self.nav_turn_near) and
                   abs(y[-1]) < 5.0)
       # 정상 주행 중 감속하는 경우(카메라 감속 등)에는 오감지가 많음.
       # 회생 감속으로 v_cruise가 0인 경우에는 신호를 감지하도록 함.
@@ -276,6 +278,7 @@ class CarrotPlanner:
 
   def _update_carrot_man(self, sm, v_ego_kph, v_cruise_kph):
     atc_active = False
+    self.nav_turn_near = False
     self.carrotManAlive = sm.alive['carrotMan']
     if sm.alive['carrotMan']:
       carrot_man = sm['carrotMan']
@@ -304,6 +307,7 @@ class CarrotPlanner:
       self.activeCarrot = carrot_man.activeCarrot
       self.xDistToTurn = carrot_man.xDistToTurn
       atc_active = self.activeCarrot > 1 and 0 < self.xDistToTurn < 100
+      self.nav_turn_near = self.activeCarrot > 1 and carrot_man.xTurnInfo in (1, 2) and 0 < self.xDistToTurn < NAV_TURN_NEAR_DIST
       self.atcType = carrot_man.atcType
 
       v_cruise_kph = min(v_cruise_kph, carrot_man.desiredSpeed)

@@ -27,6 +27,8 @@ from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, pa
 # (안내 지점 50 m 앞에서 약 15 km/h에 묶임). 굽은 길 감속은 vturn/route가 따로 한다
 FORK_MIN_SPEED_KPH = 35.0
 TURN_PASS_SPEED_DIST = 15.0  # 좌/우회전 통과속도 도달 지점 (교차로 중앙 기준, m)
+TURN_SAFE_SEC = 2.0  # 통과속도에 미리 도달해 두는 시간
+RIGHT_TURN_SAFE_SEC = 0.5  # 우회전은 여유를 크게 두면 교차로 앞에서 오래 서행한다
 
 # Kans: 로터리 속도
 # 안내 지점 = 출구. 진입점 = 출구 - 가정반경 x 회전각 (6시 진입, 반시계 회전, 안내코드 131~142 = 1~12시 출구)
@@ -1238,6 +1240,12 @@ class CarrotServ:
     small = self.rotary_max_left_curv >= 1.0 / ROTARY_SMALL_PATH_RADIUS
     return ROTARY_SMALL_SPEED_KPH if small else ROTARY_LARGE_SPEED_KPH
 
+  def right_turn_speed_dist(self):
+    # ATC가 속도를 맡는 우회전 안내까지의 거리 (없으면 None)
+    if self.autoTurnControl in [2, 3] and self.autoTurnControlSpeedTurn > 0 and self.xTurnInfo == 2 and self.xDistToTurn > 0:
+      return float(self.xDistToTurn)
+    return None
+
   def update_auto_turn(self, v_ego_kph, sm, x_turn_info, x_dist_to_turn, check_steer=False):
     turn_speed = v_ego_kph  # self.autoTurnControlSpeedTurn
     fork_speed = self.nRoadLimitSpeed
@@ -1426,7 +1434,7 @@ class CarrotServ:
     rotary_inside_speed = ROTARY_SMALL_SPEED_KPH
     if atc_speed > 0 and x_dist_raw > 0:
       decel = self.autoNaviSpeedDecelRate
-      safe_sec = 2.0
+      safe_sec = RIGHT_TURN_SAFE_SEC if x_turn_info == 2 and self.autoTurnControlSpeedTurn > 0 else TURN_SAFE_SEC
       if is_rotary:
         # Kans: 진입점까지 진입속도로 감속, 진입 후 출구까지는 회전속도
         turn_type = self.nTBTTurnType if check_steer else self.nTBTTurnTypeNext

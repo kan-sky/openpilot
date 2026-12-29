@@ -8,6 +8,8 @@ import numpy as np
 
 TRAFFIC_STOP_ENTRY_STEERING_LIMIT_DEG = 50.0
 
+MODEL_STOP_SPEED = 2.2  # m/s
+
 # Kans: 정지 직전 모델 lead를 "진짜 서 있는 차"로 확정하기 위한
 # 상수들. MODEL_LEAD_STOP_OFFSET_M은 모델이 보통 대기 중인 차 뒤 약 2m 지점에
 # e2e 정지 지점을 찍는다는 경험칙에서 나온 값 - 확정되면 trafficStopDistanceAdjust
@@ -95,6 +97,11 @@ class TrafficStopModelLeadMatcher:
       self._confirmed = True
 
     return MODEL_LEAD_STOP_OFFSET_M if self._confirmed else 0.0
+
+
+def is_model_slowing_to_stop(model_v_end: float, model_v_start: float, nav_turn_near: bool) -> bool:
+  # 모델은 좌/우회전을 앞두고도 회전 속도까지 줄이므로, 회전 직전에는 거의 멈추려고 할 때만 정지로 본다
+  return model_v_end < MODEL_STOP_SPEED or (not nav_turn_near and model_v_end < model_v_start * 0.6)
 
 
 def is_traffic_stop_entry_allowed(steering_angle_deg: float) -> bool:

@@ -136,6 +136,10 @@ def carrot_can_error(car_name: str | bytes | None, car_state_current: bool, car_
 V_CURVE_LOOKUP_BP = [0., 1./800., 1./670., 1./560., 1./440., 1./360., 1./265., 1./190., 1./135., 1./85., 1./55., 1./30., 1./25.]
 V_CRUVE_LOOKUP_VALS = [300, 150, 120, 110, 100, 90, 80, 70, 60, 50, 40, 15, 5]
 
+# 안내 지점은 교차로 중앙보다 조금 뒤이고, 곡률은 앞뒤 40 m 점으로 구하므로 그만큼 넓게 잡는다
+ROUTE_TURN_SKIP_BEFORE = 60.0  # m
+ROUTE_TURN_SKIP_AFTER = 35.0  # m
+
 # Haversine formula to calculate distance between two GPS coordinates
 def haversine(lon1, lat1, lon2, lat2):
   R = 6371000
@@ -460,10 +464,11 @@ class CarrotMan:
     # 고정 격자를 4개 위상으로 계산해 가장 낮은 속도를 써서 꼭짓점 곡률을 놓치지 않게 한다.
     route_s0 = self._route_distance_at(self.navi_points_start_index, start_point)
     v_ego_kph = self.sm["carState"].vEgo * 3.6
+    right_turn_dist = self.carrot_serv.right_turn_speed_dist()
     for phase in (0.0, 2.5, 5.0, 7.5):
       offset = (phase - route_s0) % distance_interval
       points, _ = self._resample_route_line(line, offset, distance_interval)
-      out_speed = min(out_speed, self._route_speed_from_points(points, distance_interval, v_ego_kph))
+      out_speed = min(out_speed, self._route_speed_from_points(points, distance_interval, v_ego_kph, offset, right_turn_dist))
 
     self._log_route_speed(out_speed, v_ego_kph, resampled_points, distance_interval, current_position, start_point, route_s0, heading_deg)
     return resampled_points, resampled_distances, out_speed
@@ -512,7 +517,7 @@ class CarrotMan:
     lon, lat = self.navi_points[index]
     return self._route_cum[index] + haversine(lon, lat, point[0], point[1])
 
-  def _route_speed_from_points(self, resampled_points, distance_interval, v_ego_kph):
+  def _route_speed_from_points(self, resampled_points, distance_interval, v_ego_kph, offset=0.0, right_turn_dist=None):
     sample = 4
     if len(resampled_points) < sample * 2 + 1:
       return 300.0
@@ -530,6 +535,12 @@ class CarrotMan:
       # 도로제한속도를 하한으로 쓰면 제한속도가 바뀌는 순간 완만한 굽이에서 감속이 생긴다
       if abs(curvature) < 0.02:
         speed = 300.0
+
+      # 우회전 안내 지점의 곡선은 ATC가 통과속도로 감속하므로 여기서 또 줄이지 않는다 (겹치면 멀리서부터 느려짐)
+      if right_turn_dist is not None:
+        curve_dist = offset + (i + sample) * distance_interval
+        if right_turn_dist - ROUTE_TURN_SKIP_BEFORE <= curve_dist <= right_turn_dist + ROUTE_TURN_SKIP_AFTER:
+          speed = 300.0
 
       speeds.append(speed)
 

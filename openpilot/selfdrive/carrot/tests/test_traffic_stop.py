@@ -5,6 +5,7 @@ from openpilot.selfdrive.carrot.traffic_stop import (
   TrafficStopModelLeadMatcher,
   get_traffic_stop_distance_adjust,
   get_traffic_stop_obstacle_distance,
+  is_model_slowing_to_stop,
   is_traffic_stop_entry_allowed,
 )
 
@@ -131,3 +132,15 @@ def test_traffic_stop_entry_is_allowed_below_50_degrees(steering_angle_deg):
 @pytest.mark.parametrize("steering_angle_deg", [-50.0, 50.0, -90.0, 90.0])
 def test_traffic_stop_entry_is_blocked_at_or_above_50_degrees(steering_angle_deg):
   assert not is_traffic_stop_entry_allowed(steering_angle_deg)
+
+
+@pytest.mark.parametrize("v_end, v_start, nav_turn_near, expected", [
+  (17 / 3.6, 31 / 3.6, False, True),
+  (17 / 3.6, 31 / 3.6, True, False),  # 회전하려고 줄이는 속도
+  (11 / 3.6, 22 / 3.6, True, False),
+  (5 / 3.6, 41 / 3.6, True, True),  # 회전 앞 빨간불
+  (0.0, 30 / 3.6, True, True),
+  (25 / 3.6, 31 / 3.6, False, False),
+])
+def test_model_slowing_near_nav_turn(v_end, v_start, nav_turn_near, expected):
+  assert is_model_slowing_to_stop(v_end, v_start, nav_turn_near) == expected
