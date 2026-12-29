@@ -112,8 +112,7 @@
                 "AutoTurnPassSpeed",
                 "AutoTurnPassSpeedRight",
                 "AutoTurnAtcDistLeft",
-                "AutoTurnAtcDistRight",
-                "AutoTurnMapChange"
+                "AutoTurnAtcDistRight"
               ]
             },
             {
@@ -1163,22 +1162,6 @@
       "unit": 1
     },
     {
-      "group": "조향일반",
-      "name": "AutoTurnMapChange",
-      "title": "ATC Helper 맵전환(0)",
-      "descr": "ATC 작동시 자동맵전환",
-      "egroup": "LATSET",
-      "etitle": "ATC Helper Map display(0)",
-      "edescr": "(APN) Turn On Map When ATC",
-      "cgroup": "转向设置",
-      "ctitle": "ATC 辅助地图显示(0)",
-      "cdescr": "(APN) ATC 激活时开启地图",
-      "min": 0,
-      "max": 1,
-      "default": 0,
-      "unit": 1
-    },
-    {
       "group": "버튼설정",
       "name": "CruiseButtonMode",
       "title": "크루즈버튼작동모드(0)",
@@ -1581,14 +1564,14 @@
     {
       "group": "조향일반",
       "name": "LaneChangeNeedTorque",
-      "title": "차선변경 조향토크 사용",
-      "descr": "-1:자동차선변경사용안함\n 0: 즉시 차선변경\n 1: 토크필요",
+      "title": "차선변경 시작 방식(0)",
+      "descr": "차선변경을 어떻게 시작할지 정합니다.\n-1: 깜빡이로 차선변경 안 함\n 0: 깜빡이를 켜고 [차선변경 대기시간]이 지나면 시작 (대기시간이 0이면 바로)\n 1: 대기시간이 지난 뒤 핸들을 그쪽으로 살짝 밀어야 시작",
       "egroup": "LAT",
-      "etitle": "LaneChange use steering torque",
-      "edescr": "0:immediate, 1: need torque(nudge), -1: auto lane change off",
+      "etitle": "LaneChange start mode(0)",
+      "edescr": "-1: no lane change by turn signal, 0: starts once [LaneChange wait] has passed after the turn signal is on (immediately if the wait is 0), 1: also needs a steering nudge after the wait",
       "cgroup": "转向",
       "ctitle": "变道使用转向力矩",
-      "cdescr": "0: 立即变道, 1: 需要力矩 (轻拨), -1: 自动变道关闭",
+      "cdescr": "-1: 转向灯不触发变道, 0: 开启转向灯并经过[变道延迟]后开始 (延迟为0则立即), 1: 延迟后还需轻拨方向盘",
       "min": -1,
       "max": 1,
       "default": 0,

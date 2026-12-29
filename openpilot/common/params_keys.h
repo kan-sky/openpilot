@@ -196,7 +196,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoTurnPassSpeedRight", {PERSISTENT, INT, "18"}},
     {"AutoTurnAtcDistLeft", {PERSISTENT, INT, "5"}},
     {"AutoTurnAtcDistRight", {PERSISTENT, INT, "5"}},
-    {"AutoTurnMapChange", {PERSISTENT, INT, "0"}},
     {"CarrotException", {CLEAR_ON_MANAGER_START, STRING}},
     {"CarrotNaviDebug", {CLEAR_ON_MANAGER_START, STRING}},
     {"CarrotNaviImage", {CLEAR_ON_MANAGER_START, STRING}},

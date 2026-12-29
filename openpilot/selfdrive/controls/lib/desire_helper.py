@@ -678,6 +678,8 @@ class DesireHelper:
             # torque direction cond
             torque_cond = (carstate.steeringTorque > 0) if blinker_state == BLINKER_LEFT else (carstate.steeringTorque < 0)
             torque_applied = self.steering_pressed and torque_cond
+            # 토크필요(1)로 설정하면 대기시간이 지난 뒤에도 핸들을 그쪽으로 밀어야 시작한다
+            torque_confirmed = self.laneChangeNeedTorque <= 0 or torque_applied
 
             # BSD config
             ignore_bsd = (self.laneChangeBsd < 0)
@@ -703,11 +705,11 @@ class DesireHelper:
               self.lane_change_direction = LaneChangeDirection.none
             elif merge_waiting:
               # 본선 합류: 뒤쪽 확인이 끝나고 왼쪽 옆/앞이 비어야만 시작 (토크로 건너뛰지 않음)
-              if self.merge_rear_clear and side.lane_change_available and not self.merge_front_blocked:
+              if self.merge_rear_clear and side.lane_change_available and not self.merge_front_blocked and torque_confirmed:
                 self.lane_change_state = LaneChangeState.laneChangeStarting
             elif driver_wait_mode and not self.next_lane_change:
               # 주행 중 깜빡이 차선변경: 옆/뒤 확인이 끝나야 시작 (토크로 건너뛰지 않음)
-              if self.driver_rear_clear and (side.lane_change_available or atc_line_release):
+              if self.driver_rear_clear and (side.lane_change_available or atc_line_release) and torque_confirmed:
                 self.lane_change_state = LaneChangeState.laneChangeStarting
                 self.driver_change_guard = True
                 self.merge_line_crossed = False

@@ -251,7 +251,6 @@ class CarrotServ:
 
 
     self.atc_paused = False
-    self.atc_activate_count = 0
     self.rotary_curve_seen = False
     self.rotary_passed = False
     self.rotary_clear_time = 0.0
@@ -306,7 +305,6 @@ class CarrotServ:
     self.mapTurnSpeedFactor= self.params.get_float("MapTurnSpeedFactor") * 0.01
 
     self.autoTurnControlSpeedTurn = self.params.get_int("AutoTurnControlSpeedTurn") * 0.01
-    self.autoTurnMapChange = self.params.get_int("AutoTurnMapChange")
     self.autoTurnControl = self.params.get_int("AutoTurnControl")
     self.autoTurnControlTurnEnd = self.params.get_int("AutoTurnControlTurnEnd")
     self.autoTurnDistOffset = self.params.get_int("AutoTurnDistOffset")
@@ -1393,27 +1391,11 @@ class CarrotServ:
     if x_dist_to_turn > atc_start_dist:
       # 아직 active 시작 전
       atc_type += " prepare"
-      if check_steer:
-        self.atc_activate_count = min(0, self.atc_activate_count - 1)
 
     else:
       # active 진입
-      if check_steer:
-        self.atc_activate_count = max(0, self.atc_activate_count + 1)
       if atc_type in ["turn left", "turn right"] and x_dist_to_turn > start_turn_dist:
         atc_type = "atc left" if atc_type == "turn left" else "atc right"
-
-    if self.autoTurnMapChange > 0 and check_steer:
-      #print(f"x_dist_to_turn: {x_dist_to_turn}, atc_start_dist: {atc_start_dist}")
-      #print(f"atc_activate_count: {self.atc_activate_count}")
-      if self.atc_activate_count == 2:
-        self.carrotCmdIndex += 100
-        self.carrotCmd = "DISPLAY";
-        self.carrotArg = "MAP";
-      elif self.atc_activate_count == -50:
-        self.carrotCmdIndex += 100
-        self.carrotCmd = "DISPLAY";
-        self.carrotArg = "ROAD";
 
     if check_steer:
       if 0 <= x_dist_to_turn < atc_start_dist and atc_type in ["fork left", "fork right"]:
