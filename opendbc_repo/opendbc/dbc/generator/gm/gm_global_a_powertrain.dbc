@@ -289,6 +289,10 @@ BO_ 1322 TPMS: 6 K17_EBCM
  SG_ PRESSURE_FR : 39|8@0+ (4,0) [0|1020] "kPa"  NEO
  SG_ PRESSURE_RR : 47|8@0+ (4,0) [0|1020] "kPa"  NEO
 
+BO_ 1601 BCMDiagReply: 8 K9_BCM
+ SG_ ServiceId : 15|8@0+ (1,0) [0|255] ""  NEO
+ SG_ ControlId : 23|8@0+ (1,0) [0|255] ""  NEO
+
 BO_ 1912 PSCM_778: 8 K43_PSCM
 
 BO_ 1930 ASCM_78A: 7 K124_ASCM

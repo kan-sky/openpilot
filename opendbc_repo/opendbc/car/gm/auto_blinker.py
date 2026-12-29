@@ -26,6 +26,7 @@ NAV_TURN_LAMP = {1: LAMP_LEFT, 2: LAMP_RIGHT}  # hudControl.navTurnBlinker
 BLINK_FRAMES = int(0.4 / DT_CTRL)
 KEEP_ALIVE_FRAMES = int(2.0 / DT_CTRL)
 SEND_GAP_FRAMES = int(0.1 / DT_CTRL)  # BCM이 응답할 시간
+NO_REPLY_FRAMES = int(1.0 / DT_CTRL)  # 이만큼 BCM 응답이 없으면 화면에 실패로 알린다
 TURN_CONFIRM_FRAMES = int(0.3 / DT_CTRL)  # 회전 desire가 한순간만 나왔다 사라지는 경우를 거른다
 
 
@@ -38,6 +39,8 @@ class GMAutoBlinker:
     self.turn_frames = 0
     self.lamp = None  # 깜빡이는 중인 쪽
     self.lamp_on = False
+    self.start_frame = 0
+    self.reply_frame = -1  # BCM이 깜빡이 명령을 받아들였다고 마지막으로 응답한 때
     self.blink_frame = 0
     self.keep_alive_frame = 0
     self.last_send_frame = -SEND_GAP_FRAMES
@@ -67,9 +70,25 @@ class GMAutoBlinker:
     self.last_send_frame = frame
     return [gmcan.create_bcm_diag(CanBus.POWERTRAIN, dat)]
 
+  def _status(self, frame):
+    # carState.autoBlinker: 명령이 아니라 BCM 응답을 기준으로 한다
+    if self.lamp is None:
+      return 0
+    side = 1 if self.lamp == LAMP_LEFT else 2
+    if frame - max(self.start_frame, self.reply_frame) > NO_REPLY_FRAMES:
+      return -side
+    return side if self.lamp_on and self.reply_frame > self.blink_frame else 0
+
   def update(self, CC, CS, frame):
     if not self.supported:
       return []
+    if CS.bcm_blinker_reply:
+      self.reply_frame = frame
+    can_sends = self._update_lamp(CC, CS, frame)
+    CS.auto_blinker_status = self._status(frame)
+    return can_sends
+
+  def _update_lamp(self, CC, CS, frame):
     if frame % 100 == 0:
       self.enabled = self.params.get_bool("AutoBlinker")
 
@@ -92,6 +111,7 @@ class GMAutoBlinker:
 
     if self.lamp is None:
       self.lamp = wanted
+      self.start_frame = frame
       self.keep_alive_frame = frame
       self.blink_frame = frame - BLINK_FRAMES  # 다음 차례에 바로 켠다
       return self._send(frame, KEEP_ALIVE)

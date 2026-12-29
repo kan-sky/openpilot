@@ -15,13 +15,18 @@ class Sim:
     self.enabled = enabled
     self.frame = 0
     self.sent = []
+    self.replying = True
+    self.status = []
 
   def run(self, seconds, desire=0, left=False, right=False, lat=True, nav=0, enabled=True):
     start = len(self.sent)
     CC = SimpleNamespace(latActive=lat, enabled=enabled, hudControl=SimpleNamespace(modelDesire=desire, navTurnBlinker=nav))
-    CS = SimpleNamespace(out=SimpleNamespace(leftBlinker=left, rightBlinker=right))
+    CS = SimpleNamespace(out=SimpleNamespace(leftBlinker=left, rightBlinker=right), bcm_blinker_reply=False, auto_blinker_status=0)
     for _ in range(round(seconds * 100)):
+      # 깜빡이 명령을 보내고 3프레임 뒤에 BCM이 응답한다
+      CS.bcm_blinker_reply = self.replying and bool(self.sent) and self.sent[-1][1][1:3] == b"\xae\x02" and self.frame == self.sent[-1][0] + 3
       msgs = self.blinker.update(CC, CS, self.frame)
+      self.status.append(CS.auto_blinker_status)
       assert len(msgs) <= 1
       for addr, dat, bus in msgs:
         assert (addr, bus) == (0x241, 0)
@@ -106,3 +111,26 @@ def test_nav_turn_idle_cases():
   sim = Sim()
   assert not sim.run(2, nav=2, right=True)  # 레버를 쓰면 꺼진 뒤에도 회전이 끝날 때까지 순정에 맡긴다
   assert not sim.run(2, 2, nav=2)
+
+
+@pytest.mark.parametrize("desire, side", [(3, 1), (4, 2)])
+def test_status_follows_bcm_reply(desire, side):
+  sim = Sim()
+  sim.run(4, desire)
+  assert set(sim.status) == {0, side}
+  assert sim.status.count(side) > 150  # 등이 켜진 절반 동안 표시한다
+  start = len(sim.status)
+  sim.run(1)
+  assert set(sim.status[start:]) == {0}
+
+
+def test_status_no_reply():
+  # 판다가 막거나 BCM이 받지 않으면 켜졌다고 하지 않고 1초 뒤 실패로 알린다
+  sim = Sim()
+  sim.replying = False
+  sim.run(4, 3)
+  assert set(sim.status) == {0, -1}
+  assert 100 <= sim.status.index(-1) <= 105
+  sim.replying = True
+  sim.run(2, 3)
+  assert sim.status[-100:].count(-1) == 0

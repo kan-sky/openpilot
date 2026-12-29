@@ -62,6 +62,10 @@ class CarState(CarStateBase):
     # Kans: 외부 GMLAN 브리지가 bus 1로 10 Hz 재전송하는 사이드미러 BSM. 마지막 수신 후 지난 프레임 수
     self.bsm_bridge_age = BSM_BRIDGE_TIMEOUT_FRAMES
 
+    # Kans: 외부 깜빡이 (auto_blinker.py가 응답을 보고 상태를 채운다)
+    self.bcm_blinker_reply = False
+    self.auto_blinker_status = 0
+
     # 순정 CC 버튼 롱: 실제 BCM 중립 버튼 프레임 1개당 버튼 1회 송신 크레딧 (safety gm_cc_credit과 같은 규칙)
     self.cc_long = bool(CP.flags & GMFlags.CC_LONG)
     self.cc_button_counter = None
@@ -242,6 +246,11 @@ class CarState(CarStateBase):
     ret.tpms.rl = tpms["PRESSURE_RL"]
     ret.tpms.rr = tpms["PRESSURE_RR"]
 
+    # Kans: 외부 깜빡이 명령(0x241 AE 02)에 대한 BCM의 정상 응답은 EE 02
+    reply = pt_cp.vl_all["BCMDiagReply"]
+    self.bcm_blinker_reply = any(sid == 0xEE and cid == 0x02 for sid, cid in zip(reply["ServiceId"], reply["ControlId"], strict=True))
+    ret.autoBlinker = self.auto_blinker_status
+
     if self.CP.flags & GMFlags.HAS_BSM:
       ret.leftBlindspot = pt_cp.vl["BCMBlindSpotMonitor"]["LeftBSM"] == 1
       ret.rightBlindspot = pt_cp.vl["BCMBlindSpotMonitor"]["RightBSM"] == 1
@@ -321,6 +330,7 @@ class CarState(CarStateBase):
     # Kans: TPMS 는 1 Hz 이고 없는 차량도 있어서 수신 여부로 CAN 오류를 내지 않는다
     pt_messages = [
       ("TPMS", float('nan')),
+      ("BCMDiagReply", float('nan')),  # 깜빡이 명령을 보냈을 때만 온다
     ]
     if CP.networkLocation == NetworkLocation.fwdCamera:
       pt_messages += [

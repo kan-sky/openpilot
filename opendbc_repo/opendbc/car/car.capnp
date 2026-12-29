@@ -265,6 +265,7 @@ struct CarState {
   autoHoldActivated @89 :Bool;
   activateCruise @90 :Int16;
   resumeRequested @91 :Bool;  # 크루즈 체결 상태에서 운전자가 RES를 누름 (짧게 유지)
+  autoBlinker @92 :Int8;  # 오파가 켠 외부 깜빡이: 1=왼쪽 2=오른쪽 켜짐(BCM 응답 확인), 0=꺼짐, -1/-2=명령했는데 응답 없음
 
 
   struct Tpms {
