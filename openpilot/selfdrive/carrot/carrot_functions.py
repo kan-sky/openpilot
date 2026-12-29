@@ -45,6 +45,7 @@ class TrafficState(Enum):
 A_CRUISE_MAX_BP_CARROT = [0., 10 * CV.KPH_TO_MS, 40 * CV.KPH_TO_MS, 60 * CV.KPH_TO_MS, 80 * CV.KPH_TO_MS, 110 * CV.KPH_TO_MS, 140 * CV.KPH_TO_MS]
 
 DRIVER_START_TIME = 3.0  # s
+NAV_TURN_AT_DIST = 30.0  # m: 이 안에서 핸들을 돌리면 안내된 좌/우회전을 하는 중이다
 NAV_TURN_NEAR_DIST = 100.0  # m: 이 안에 좌/우회전 안내가 있으면 회전 감속을 정지로 보지 않는다
 
 
@@ -74,6 +75,7 @@ class CarrotPlanner:
     self.fakeCruiseDistance = 0.0
     self.xState = XState.cruise
     self.nav_turn_near = False
+    self.nav_turn_side = 0
     self.xStop = 0.0
     self.actual_stop_distance = 0.0
     #self.debugLongText = ""
@@ -279,6 +281,7 @@ class CarrotPlanner:
   def _update_carrot_man(self, sm, v_ego_kph, v_cruise_kph):
     atc_active = False
     self.nav_turn_near = False
+    self.nav_turn_side = 0
     self.carrotManAlive = sm.alive['carrotMan']
     if sm.alive['carrotMan']:
       carrot_man = sm['carrotMan']
@@ -308,6 +311,7 @@ class CarrotPlanner:
       self.xDistToTurn = carrot_man.xDistToTurn
       atc_active = self.activeCarrot > 1 and 0 < self.xDistToTurn < 100
       self.nav_turn_near = self.activeCarrot > 1 and carrot_man.xTurnInfo in (1, 2) and 0 < self.xDistToTurn < NAV_TURN_NEAR_DIST
+      self.nav_turn_side = carrot_man.xTurnInfo if self.nav_turn_near and self.xDistToTurn < NAV_TURN_AT_DIST else 0
       self.atcType = carrot_man.atcType
 
       v_cruise_kph = min(v_cruise_kph, carrot_man.desiredSpeed)

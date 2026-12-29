@@ -5,6 +5,7 @@ from openpilot.common.params import Params
 
 # Kans: GM 외부 깜빡이 모듈
 # - 운전자가 레버를 쓰지 않았는데 오파가 스스로 차선을 바꾸거나 회전하면 BCM 진단 명령으로 외부 등만 깜빡인다
+# - 내비 좌/우회전은 회전하기 전부터, 조향이 꺼지는 저속/정차 대기 중에도 켠다
 # - BCM은 켜라고 하면 계속 켜 두므로 켜기/끄기를 번갈아 보낸다
 # - 오파가 켠 등은 0x140(TurnSignals)에 나타나지 않으므로 CS의 깜빡이는 항상 운전자 레버다
 # - 여기서 보내는 프레임은 safety(gm_bcm_blinker.h)가 허용하는 값과 바이트까지 같아야 한다
@@ -20,6 +21,7 @@ LAMP_RIGHT = b"\x07\xae\x02\xc0\xc0\x00\x00\x00"
 # log.Desire: turnLeft 1, turnRight 2, laneChangeLeft 3, laneChangeRight 4
 DESIRE_LAMP = {1: LAMP_LEFT, 2: LAMP_RIGHT, 3: LAMP_LEFT, 4: LAMP_RIGHT}
 TURN_DESIRES = (1, 2)
+NAV_TURN_LAMP = {1: LAMP_LEFT, 2: LAMP_RIGHT}  # hudControl.navTurnBlinker
 
 BLINK_FRAMES = int(0.4 / DT_CTRL)
 KEEP_ALIVE_FRAMES = int(2.0 / DT_CTRL)
@@ -45,16 +47,20 @@ class GMAutoBlinker:
     desire = CC.hudControl.modelDesire
     self.turn_frames = self.turn_frames + 1 if desire in TURN_DESIRES else 0
 
-    if desire not in DESIRE_LAMP:
+    nav_lamp = NAV_TURN_LAMP.get(CC.hudControl.navTurnBlinker) if CC.enabled or CC.latActive else None
+
+    if desire not in DESIRE_LAMP and nav_lamp is None:
       self.driver_used = False
       return None
     if CS.out.leftBlinker or CS.out.rightBlinker:
       self.driver_used = True
 
-    if not self.enabled or not CC.latActive or self.driver_used:
+    if not self.enabled or self.driver_used:
       return None
+    if desire not in DESIRE_LAMP or not CC.latActive:
+      return nav_lamp
     if desire in TURN_DESIRES and self.turn_frames < TURN_CONFIRM_FRAMES:
-      return None
+      return nav_lamp
     return DESIRE_LAMP[desire]
 
   def _send(self, frame, dat):

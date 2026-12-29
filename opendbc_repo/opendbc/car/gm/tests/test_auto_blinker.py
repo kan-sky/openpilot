@@ -16,9 +16,9 @@ class Sim:
     self.frame = 0
     self.sent = []
 
-  def run(self, seconds, desire=0, left=False, right=False, lat=True):
+  def run(self, seconds, desire=0, left=False, right=False, lat=True, nav=0, enabled=True):
     start = len(self.sent)
-    CC = SimpleNamespace(latActive=lat, hudControl=SimpleNamespace(modelDesire=desire))
+    CC = SimpleNamespace(latActive=lat, enabled=enabled, hudControl=SimpleNamespace(modelDesire=desire, navTurnBlinker=nav))
     CS = SimpleNamespace(out=SimpleNamespace(leftBlinker=left, rightBlinker=right))
     for _ in range(round(seconds * 100)):
       msgs = self.blinker.update(CC, CS, self.frame)
@@ -88,3 +88,21 @@ def test_direction_change():
   sim.run(2, 4)
   sent = dats(sim.run(2, 3))
   assert sent[:6] == ENDING + [ab.KEEP_ALIVE, ab.LAMP_LEFT] and ab.LAMP_RIGHT not in sent
+
+
+def test_nav_turn_before_steering():
+  # 정차 대기(조향 꺼짐)부터 회전 시작, 회전 끝까지 끊기지 않고 같은 간격으로 깜빡인다
+  sim = Sim()
+  sent = sim.run(3, lat=False, nav=1) + sim.run(0.5, nav=1) + sim.run(3, 1, nav=1) + sim.run(1, 1)
+  lamps = [(f, d) for f, d in sent if d != ab.KEEP_ALIVE]
+  assert dats(lamps) == [ab.LAMP_LEFT if i % 2 == 0 else ab.LAMP_OFF for i in range(len(lamps))]
+  assert all(b[0] - a[0] == 40 for a, b in zip(lamps, lamps[1:], strict=False))
+  assert dats(sim.run(2)) == ENDING
+
+
+def test_nav_turn_idle_cases():
+  assert not Sim().run(3, lat=False, enabled=False, nav=1)  # 오파가 꺼져 있음
+  assert not Sim(enabled=False).run(3, nav=2)
+  sim = Sim()
+  assert not sim.run(2, nav=2, right=True)  # 레버를 쓰면 꺼진 뒤에도 회전이 끝날 때까지 순정에 맡긴다
+  assert not sim.run(2, 2, nav=2)

@@ -22,6 +22,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
+from openpilot.selfdrive.carrot.turn_signal import NavTurnBlinker
 
 State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
@@ -58,6 +59,7 @@ class Controls:
     self.calibrated_pose: Pose | None = None
 
     self.LoC = LongControl(self.CP)
+    self.nav_turn_blinker = NavTurnBlinker()
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
@@ -225,6 +227,9 @@ class Controls:
     hudControl.visualAlert = self.sm['selfdriveState'].alertHudVisual
     # Kans: 차선변경 desire를 carcontroller에 전달 (GM 차선변경용 조향 변화율)
     hudControl.modelDesire = self.sm['modelV2'].meta.desire.raw
+    if self.sm.alive['carrotMan']:
+      cm = self.sm['carrotMan']
+      hudControl.navTurnBlinker = self.nav_turn_blinker.update(cm.atcType, cm.xDistToTurn, CS.vEgo)
 
     hudControl.rightLaneVisible = True
     hudControl.leftLaneVisible = True

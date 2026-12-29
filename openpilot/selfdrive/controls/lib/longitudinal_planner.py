@@ -8,6 +8,7 @@ from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
+from openpilot.selfdrive.carrot.turn_speed import TurnSpeedHold
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -115,6 +116,7 @@ class LongitudinalPlanner:
     self.params_frame = 0
     self.accel_boost = AccelBoost(dt)
     self.curve_speed = CurveSpeed(dt)
+    self.turn_speed_hold = TurnSpeedHold()
     self.e2e_stop = False
     self.e2e_stop_change_frames = 0
     self.a_force_decel = init_a
@@ -285,6 +287,8 @@ class LongitudinalPlanner:
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
     if self.auto_speed:
       output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e + curve_offset, curve_offset)
+      output_a_target_e2e = self.turn_speed_hold.update(carrot.nav_turn_side, sm['carState'].steeringAngleDeg, sm['modelV2'].velocity.x,
+                                                        output_a_target_e2e, output_should_stop_e2e)
       output_should_stop_e2e = self.update_e2e_stop(output_should_stop_e2e, reset_state)
     output_v_target_now_e2e = sm['modelV2'].action.desiredVelocity
 
