@@ -46,11 +46,8 @@ class BlinkerRenderer:
   def _draw_arrow(center_x: float, side: int, color: rl.Color):
     d = -1 if side == LEFT else 1
     x = center_x + d * CENTER_OFFSET
-    tip = rl.Vector2(x + d * HEAD_W, CENTER_Y)
-    top, bottom = rl.Vector2(x, CENTER_Y - HEAD_H / 2), rl.Vector2(x, CENTER_Y + HEAD_H / 2)
+    tip, top, bottom = (x + d * HEAD_W, CENTER_Y), (x, CENTER_Y - HEAD_H / 2), (x, CENTER_Y + HEAD_H / 2)
     # raylib은 꼭짓점이 반시계 방향이어야 그린다
-    if side == LEFT:
-      rl.draw_triangle(tip, bottom, top, color)
-    else:
-      rl.draw_triangle(tip, top, bottom, color)
+    head = [tip, bottom, top] if side == LEFT else [tip, top, bottom]
+    rl.draw_triangle_fan(head, len(head), color)
     rl.draw_rectangle(int(x if side == LEFT else x - TAIL_W), int(CENTER_Y - TAIL_H / 2), TAIL_W, TAIL_H, color)
