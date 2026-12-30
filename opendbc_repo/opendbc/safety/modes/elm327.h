@@ -30,13 +30,15 @@ static bool elm327_tx_hook(const CANPacket_t *msg) {
     tx = false;
   }
 
-  // 주차 보조 모듈(K182): 섀시 버스에서 연결 확인(01 3E) 한 가지만 허용
+  // 주차 보조 모듈(K182): 섀시 버스에서 연결 확인(3E), 통신 중지(28), 정상 복귀(20)만 허용
   if (msg->addr == GM_PARK_ASSIST_DIAG_ADDR) {
-    bool tester_present = (msg->bus == 2U) && (len == 8U) && (msg->data[0] == 0x01U) && (msg->data[1] == 0x3EU);
+    const uint8_t service = msg->data[1];
+    bool allowed = (msg->bus == 2U) && (len == 8U) && (msg->data[0] == 0x01U) &&
+                   ((service == 0x3EU) || (service == 0x28U) || (service == 0x20U));
     for (int i = 2; i < 8; i++) {
-      tester_present = tester_present && (msg->data[i] == 0U);
+      allowed = allowed && (msg->data[i] == 0U);
     }
-    if (!tester_present) {
+    if (!allowed) {
       tx = false;
     }
   }
