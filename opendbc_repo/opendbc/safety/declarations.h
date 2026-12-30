@@ -325,6 +325,15 @@ typedef struct {
 
   bool gm_prev_apply;  // 2CB apply 상승 에지 판정용 (AOL 권한 부여)
 
+  // GM 주차 보조 조향 주차 시험
+  bool gm_park_gear;
+  bool gm_park_steering;
+  int gm_park_angle;
+  int gm_park_torque;
+  int gm_park_start_angle;
+  int gm_park_last_angle;
+  uint32_t gm_park_tx_us;
+
   // GM 오토홀드 (크루즈 해제 정지 유지용 마찰 브레이크 허용 판정)
   bool gm_hold_seen[7];
   uint32_t gm_hold_us[7];
@@ -407,6 +416,7 @@ typedef struct {
   bool gm_hold_has_regen;
   uint8_t gm_hold_tx_bus;
   bool gm_cc_long;
+  bool gm_park_steer_test;
   bool enable_gas_interceptor;
 
   bool honda_alt_brake_msg;

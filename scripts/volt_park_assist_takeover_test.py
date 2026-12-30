@@ -66,6 +66,10 @@ def check_firmware(panda):
 
 
 class TakeoverTest:
+  # 1: 버스 1을 OBD로 돌리지 않음. 이 모드에서는 순정 ASCM이 그대로 연결돼 있다
+  SAFETY_PARAM = 1
+  RESULTS = {None: "판단하지 못함", True: "이어받는 동안 EPS 상태 1 유지", False: "이어받는 동안 EPS 상태가 바뀜"}
+
   def __init__(self, panda):
     self.panda = panda
     self.gear = self.wheel = None
@@ -109,8 +113,14 @@ class TakeoverTest:
     now = time.monotonic()
     if self.sending and now >= self.next_cmd:
       self.counter = (self.counter + 1) & 0x3
-      self.panda.can_send(PARK_ASSIST_CMD, idle_cmd(self.angle, self.counter), CHASSIS_BUS)
+      self.panda.can_send(PARK_ASSIST_CMD, self.make_cmd(), CHASSIS_BUS)
       self.next_cmd = max(self.next_cmd + CMD_PERIOD, now + CMD_PERIOD / 2)
+
+  def make_cmd(self):
+    return idle_cmd(self.angle, self.counter)
+
+  def on_message(self, addr, dat, bus):
+    pass
 
   def note_cmd(self, now):
     """순정과 우리 것을 합쳐 0x337이 가장 오래 끊긴 시간을 잰다."""
@@ -142,6 +152,7 @@ class TakeoverTest:
       if bus >= CAR_BUSES:
         continue
       self.counts[(bus, addr)] += 1
+      self.on_message(addr, dat, bus)
       if bus == MAIN_BUS and addr == GEAR and len(dat) >= 4:
         self.gear, self.gear_t = dat[3] & 0xF, now
       elif bus == MAIN_BUS and addr == WHEEL_REAR and len(dat) >= 4:
@@ -214,8 +225,7 @@ class TakeoverTest:
     self.run_for(seconds, checked)
     return Counter(self.counts)
 
-  def run(self):
-    """EPS 상태가 끝까지 1이면 True, 바뀌면 False."""
+  def take_over(self):
     self.run_for(1.0, checked=False)
     self.check_parked()
     self.log("P단, 정지 확인")
@@ -238,6 +248,10 @@ class TakeoverTest:
     self.keep_alive = True
     self.last_keep_alive = time.monotonic()
     self.sent_count = 0
+
+  def run(self):
+    """EPS 상태가 끝까지 1이면 True, 바뀌면 False."""
+    self.take_over()
     during = self.measure(TAKEOVER_TIME)
     self.log(f"이어받은 동안: 우리 0x337 {TAKEOVER_TIME:.0f}초에 {self.sent_count}개, 순정 {during[(CHASSIS_BUS, PARK_ASSIST_CMD)]}개, "
              f"가장 긴 공백 {self.max_gap * 1000:.0f} ms")
@@ -271,7 +285,7 @@ class TakeoverTest:
     return False
 
 
-def main():
+def main(test_class=TakeoverTest):
   if subprocess.run(["pgrep", "-f", "pandad"], stdout=subprocess.DEVNULL).returncode == 0:
     sys.exit("openpilot이 켜져 있습니다. 먼저 실행하세요: tmux kill-session -t comma")
 
@@ -286,13 +300,12 @@ def main():
     signal.signal(s, stop)
 
   panda = Panda()
-  test = TakeoverTest(panda)
+  test = test_class(panda)
   kept = None
   restored = True
   try:
     check_firmware(panda)
-    # 파라미터 1: 버스 1을 OBD로 돌리지 않음. 이 모드에서는 순정 ASCM이 그대로 연결돼 있다
-    panda.set_safety_mode(CarParams.SafetyModel.elm327, 1)
+    panda.set_safety_mode(CarParams.SafetyModel.elm327, test.SAFETY_PARAM)
     kept = test.run()
   except StopTest as e:
     test.log(f"중단: {e}")
@@ -309,11 +322,10 @@ def main():
     panda.set_safety_mode(CarParams.SafetyModel.noOutput)
     panda.close()
 
-  result = {None: "판단하지 못함", True: "이어받는 동안 EPS 상태 1 유지", False: "이어받는 동안 EPS 상태가 바뀜"}[kept]
   if not test.disable_sent:
     print("결과: 판단하지 못함. 차에 통신 중지 명령을 보내지 않았습니다")
     sys.exit(1)
-  print(f"결과: {result}, " + ("순정 복귀됨" if restored else "순정 복귀 확인 안 됨") + f", 마지막 EPS 상태 {test.eps_state}")
+  print(f"결과: {test.RESULTS[kept]}, " + ("순정 복귀됨" if restored else "순정 복귀 확인 안 됨") + f", 마지막 EPS 상태 {test.eps_state}")
   if test.eps_state != EPS_READY:
     print("차 전원을 끄고 2분 뒤 다시 켠 다음 운전하세요")
   sys.exit(0 if kept is not None and restored else 1)

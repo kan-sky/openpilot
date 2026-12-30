@@ -114,5 +114,109 @@ class TestElm327(TestDefaultRxHookBase):
     pass
 
 
+class TestElm327GmParkSteer(TestElm327):
+  """파라미터 2: P단에서 핸들을 조금 돌려 보는 주차 시험"""
+  START = -115
+
+  def setUp(self):
+    super().setUp()
+    self.safety.set_safety_hooks(CarParams.SafetyModel.elm327, 2)
+    self.safety.init_tests()
+    self.now = 1000000
+    self.angle, self.torque, self.gear, self.wheel = self.START, 0, 1, 0
+
+  def test_rx_hook(self):
+    pass  # 이 파라미터는 길이가 맞는 GM 신호만 받는다
+
+  def _signals(self, skip=None):
+    self.safety.set_timer(self.now)
+    msgs = {
+      0x1E5: b"\x5c" + (self.angle & 0xFFFF).to_bytes(2, "big") + bytes(5),
+      0x184: bytes(6) + (self.torque & 0x7FF).to_bytes(2, "big"),
+      0x1F5: bytes([0, 0, 0, self.gear, 0, 0, 0, 0]),
+      0x34A: bytes(2) + self.wheel.to_bytes(2, "big") + bytes(1),
+    }
+    for addr, dat in msgs.items():
+      if addr != skip:
+        self._rx(common.make_msg(0, addr, dat=dat))
+
+  def _steer(self, angle, start=0, active=1, dt=20000, skip=None):
+    self.now += dt
+    self._signals(skip)
+    return self._tx(common.make_msg(2, GM_PARK_ASSIST_CMD, dat=self._park_assist_cmd(angle, 0, start, active)))
+
+  def _idle(self):
+    self.assertTrue(self._steer(self.angle, active=0))
+
+  # 조향 요청이 이 파라미터에서는 허용되므로 형식 검사만 다시 한다
+  def test_gm_park_assist_cmd_idle_only(self):
+    # 시작 표시는 있어도 없어도 된다
+    allowed = [self._park_assist_cmd(self.START, 1, start, 1) for start in (0, 1)]
+    for dat in allowed:
+      for i in range(7):
+        for v in range(0x100):
+          changed = dat[:i] + bytes([v]) + dat[i + 1:]
+          self._idle()
+          self.now += 20000
+          self._signals()
+          self.assertEqual(changed in allowed, self._tx(common.make_msg(2, GM_PARK_ASSIST_CMD, dat=changed)), changed.hex())
+      for bus in (0, 1, 3):
+        self.assertFalse(self._tx(common.make_msg(bus, GM_PARK_ASSIST_CMD, dat=dat)))
+    self.assertFalse(self._steer(self.START, start=1, active=0))
+
+  def test_only_param_2(self):
+    for param in (0, 1, 3, 0xFFFF):
+      self.safety.set_safety_hooks(CarParams.SafetyModel.elm327, param)
+      self.assertFalse(self._steer(self.START), param)
+      self.assertTrue(self._steer(self.START, active=0), param)
+
+  def test_travel_limit(self):
+    for sign in (-1, 1):
+      self.angle = self.START
+      self._idle()
+      for d in range(0, 241, 8):
+        self.angle = self.START + sign * d
+        self.assertTrue(self._steer(self.START + sign * d))
+      # 핸들이 따라왔어도 시작 각도 기준 15도를 넘지 못한다
+      self.assertFalse(self._steer(self.START + sign * 241))
+      self.assertTrue(self._steer(self.START + sign * 240))
+      # 핸들이 15도 넘게 벗어나면 막는다
+      self.angle = self.START + sign * 241
+      self.assertFalse(self._steer(self.START + sign * 240))
+
+  def test_step_limit(self):
+    for step in range(-40, 41):
+      self._idle()
+      self.assertEqual(abs(step) <= 8, self._steer(self.START + step))
+      self._idle()
+      self.assertTrue(self._steer(self.START))
+      self.assertEqual(abs(step) <= 8, self._steer(self.START + step))
+
+  def test_min_period(self):
+    self.assertTrue(self._steer(self.START))
+    self.assertFalse(self._steer(self.START, dt=4999))
+    self.assertTrue(self._steer(self.START, dt=1))
+
+  def test_parked_and_hands_off(self):
+    self.assertTrue(self._steer(self.START))
+    for gear in range(16):
+      self.gear = gear
+      self.assertEqual(gear == 1, self._steer(self.START))
+    self.gear = 1
+    for wheel in (1, 10, 0xFFFF):
+      self.wheel = wheel
+      self.assertFalse(self._steer(self.START))
+    self.wheel = 0
+    for torque in range(-1024, 1024):
+      self.torque = torque
+      self.assertEqual(abs(torque) <= 200, self._steer(self.START))
+
+  def test_stale_signals(self):
+    for addr in (0x1E5, 0x184, 0x1F5, 0x34A):
+      self._idle()
+      for i in range(1, 30):
+        self.assertEqual(i * 20 < 300, self._steer(self.START, skip=addr), (hex(addr), i))
+
+
 if __name__ == "__main__":
   unittest.main()
