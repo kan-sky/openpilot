@@ -7,7 +7,7 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   LaneChangeState, LaneChangeDirection, TurnDirection,
-  LANE_CHANGE_SPEED_MIN, LANE_CHANGE_TIME_MAX, ATC_TURN_MAX_SPEED, NAV_TURN_FAR_DIST, TURN_LATE_ANGLE, RIGHT_TURN_LATE_ANGLE, LAST_LANE_HOLD_SEC, LANE_WIDTH_KR,
+  LANE_CHANGE_SPEED_MIN, LANE_CHANGE_TIME_MAX, ATC_TURN_MAX_SPEED, NAV_TURN_FAR_DIST, TURN_LATE_ANGLE, RIGHT_TURN_LATE_ANGLE, RIGHT_TURN_NEAR_DIST, LAST_LANE_HOLD_SEC, LANE_WIDTH_KR,
   MERGE_RAMP_MEMORY_SEC, MERGE_FRONT_GAP_SEC, MERGE_FRONT_GAP_MIN, MERGE_FRONT_YREL_MIN, MERGE_FRONT_YREL_MAX,
   MERGE_CLEAR_MIN_SEC, MERGE_REAR_REACT_SEC, MERGE_REAR_DECEL, MERGE_FLOW_MIN_LIMIT, MERGE_FLOW_MARGIN, MERGE_FLOW_MAX,
   MERGE_GEOMETRY_MIN_SPEED, MERGE_RAMP_LIMIT_KPH, MERGE_HIGHWAY_LIMIT_KPH, MERGE_BLINKER_HOLD_SEC, MERGE_CANCEL_MIN_LINE_DIST, MERGE_LINE_CROSS_CONFIRM_SEC,
@@ -618,7 +618,13 @@ class DesireHelper:
       turn_hold_type = "atc left" if blinker_state == BLINKER_LEFT else "atc right"
       turn_hold = (self.maneuver_type == "turn" and new_type == "lane_change" and
                    self.atc_type == turn_hold_type and v_ego < ATC_TURN_MAX_SPEED)
-      if driver_turn_confirm or turn_hold:
+      # 지시가 없으면 모델이 앞쪽 적색 신호만 보고 교차로 안에서 멈추고, 10 km/h 아래에서는 조향도 꺼져 돌지 못한다
+      right_turn_near = (new_type == "none" and self.atc_type == "turn right" and blinker_state == BLINKER_RIGHT and
+                         carrotMan.xDistToTurn <= RIGHT_TURN_NEAR_DIST and v_ego < ATC_TURN_MAX_SPEED)
+      if right_turn_near and self.maneuver_type != "turn":
+        cloudlog.warning(f"[desire atc] right turn near, curb side closed: xDistToTurn={carrotMan.xDistToTurn} "
+                         f"distToEdgeFar={side.dist_to_edge_far:.1f} vEgo={v_ego:.1f}")
+      if driver_turn_confirm or turn_hold or right_turn_near:
         new_type = "turn"
 
       # 회전 지점이 아직 먼데 저속에서 깜빡이를 켜면 회전 desire가 나가, 모델이 약 5초 동안 중앙분리대 쪽으로 꺾으며 감속한다.
