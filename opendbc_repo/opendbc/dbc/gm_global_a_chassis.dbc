@@ -37,10 +37,21 @@ BU_: K182_PACM K43_PSCM K17_EBCM NEO K124_ASCM
 
 
 
+BO_ 821 PSCMParkAssistStatus: 4 K43_PSCM
+ SG_ ParkAssistState : 1|2@0+ (1,0) [0|3] ""  NEO
+ SG_ DriverInputFlag : 3|1@0+ (1,0) [0|1] ""  NEO
+ SG_ RollingCounter : 5|2@0+ (1,0) [0|3] ""  NEO
+ SG_ RollingCounterChecksum : 7|2@0+ (1,0) [0|3] ""  NEO
+ SG_ ParkAssistStateChecksum : 11|4@0+ (1,0) [0|15] ""  NEO
+
 BO_ 823 PACMParkAssitCmd: 7 NEO
- SG_ RollingCounter : 35|2@0+ (1,0) [0|0] ""  NEO
- SG_ SteeringWheelChecksum : 47|16@0+ (1,0) [0|0] ""  NEO
- SG_ SteeringWheelCmd : 23|16@0+ (1,0) [0|0] ""  NEO
+ SG_ RollingCounter2 : 1|2@0+ (1,0) [0|3] ""  NEO
+ SG_ RequestStart : 3|1@0+ (1,0) [0|1] ""  NEO
+ SG_ RollingCounter2Checksum : 5|2@0+ (1,0) [0|3] ""  NEO
+ SG_ SteeringWheelCmdActive : 9|1@0+ (1,0) [0|1] ""  NEO
+ SG_ SteeringWheelCmd : 23|16@0- (0.0625,0) [-2048|2047.9375] "deg"  NEO
+ SG_ RollingCounter : 35|2@0+ (1,0) [0|3] ""  NEO
+ SG_ SteeringWheelChecksum : 33|18@0+ (1,0) [0|262143] ""  NEO
 
 BO_ 560 EBCMRegen: 6 K17_EBCM
  SG_ Regen : 1|10@0+ (1,0) [0|0] ""  NEO
@@ -63,6 +74,7 @@ CM_ BU_ K43_PSCM "Power Steering Control Module";
 CM_ BU_ K17_EBCM "Electronic Brake Control Module";
 CM_ BU_ NEO "Comma NEO";
 CM_ BU_ K124_ASCM "Active Safety Control Module";
+CM_ SG_ 821 DriverInputFlag "추정: 운전자가 핸들에 힘을 주는 것을 감지한 표시. 자동주차 조향 중(ParkAssistState 2)에는 0이고, 조향이 해제되는 순간 1이 됨. 판단 로직에 쓰기 전에 추가 확인 필요";
 BA_DEF_  "UseGMParameterIDs" INT 0 0;
 BA_DEF_  "ProtocolType" STRING ;
 BA_DEF_  "BusType" STRING ;
