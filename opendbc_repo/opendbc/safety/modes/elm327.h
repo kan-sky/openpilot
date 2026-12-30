@@ -7,6 +7,7 @@
 
 static bool elm327_tx_hook(const CANPacket_t *msg) {
   const unsigned int GM_CAMERA_DIAG_ADDR = 0x24BU;
+  const unsigned int GM_PARK_ASSIST_DIAG_ADDR = 0x259U;
 
   bool tx = true;
   uint32_t len = GET_LEN(msg);
@@ -20,12 +21,24 @@ static bool elm327_tx_hook(const CANPacket_t *msg) {
   // Check valid 11 bit send addresses for ISO 15765-4
   if ((msg->addr != 0x18DB33F1U) && ((msg->addr & 0x1FFF00FFU) != 0x18DA00F1U) &&
       ((msg->addr & 0x1FFFFF00U) != 0x600U) && ((msg->addr & 0x1FFFFF00U) != 0x700U) &&
-      (msg->addr != GM_CAMERA_DIAG_ADDR) && (msg->addr != GM_BCM_DIAG_ADDR)) {
+      (msg->addr != GM_CAMERA_DIAG_ADDR) && (msg->addr != GM_BCM_DIAG_ADDR) &&
+      (msg->addr != GM_PARK_ASSIST_DIAG_ADDR)) {
     tx = false;
   }
 
   if ((msg->addr == GM_BCM_DIAG_ADDR) && !gm_bcm_blinker_frame(msg)) {
     tx = false;
+  }
+
+  // 주차 보조 모듈(K182): 섀시 버스에서 연결 확인(01 3E) 한 가지만 허용
+  if (msg->addr == GM_PARK_ASSIST_DIAG_ADDR) {
+    bool tester_present = (msg->bus == 2U) && (len == 8U) && (msg->data[0] == 0x01U) && (msg->data[1] == 0x3EU);
+    for (int i = 2; i < 8; i++) {
+      tester_present = tester_present && (msg->data[i] == 0U);
+    }
+    if (!tester_present) {
+      tx = false;
+    }
   }
 
   // GM camera uses non-standard diagnostic address, this has no control message address collisions

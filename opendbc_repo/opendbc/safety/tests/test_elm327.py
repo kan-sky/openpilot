@@ -8,6 +8,7 @@ from opendbc.safety.tests.test_defaults import TestDefaultRxHookBase
 
 GM_CAMERA_DIAG_ADDR = 0x24B
 GM_BCM_DIAG_ADDR = 0x241
+GM_PARK_ASSIST_DIAG_ADDR = 0x259
 
 
 class TestElm327(TestDefaultRxHookBase):
@@ -64,6 +65,23 @@ class TestElm327(TestDefaultRxHookBase):
         for fill in (0x00, 0x30, 0xC0, 0xFF):
           dat = bytes([0x07, 0xAE, cpid]) + bytes([fill] * 5)
           self.assertFalse(self._tx(common.make_msg(0, GM_BCM_DIAG_ADDR, dat=dat)))
+
+  def test_gm_park_assist_tester_present_only(self):
+    allowed = bytes.fromhex("013E000000000000")
+    for bus in range(4):
+      self.assertEqual(bus == 2, self._tx(common.make_msg(bus, GM_PARK_ASSIST_DIAG_ADDR, dat=allowed)))
+    for length in range(8):
+      self.assertFalse(self._tx(common.make_msg(2, GM_PARK_ASSIST_DIAG_ADDR, dat=allowed[:length])))
+    # 한 바이트만 달라도 막혀야 한다
+    for i in range(8):
+      for v in range(0x100):
+        changed = allowed[:i] + bytes([v]) + allowed[i + 1:]
+        self.assertEqual(changed == allowed, self._tx(common.make_msg(2, GM_PARK_ASSIST_DIAG_ADDR, dat=changed)))
+    # 통신 중지(28), 프로그래밍(A5), 장치 제어(AE) 등 다른 서비스는 전부 차단
+    for length in range(0x100):
+      for service in range(0x100):
+        dat = bytes([length, service]) + bytes(6)
+        self.assertEqual(dat == allowed, self._tx(common.make_msg(2, GM_PARK_ASSIST_DIAG_ADDR, dat=dat)))
 
   def test_tx_hook_on_wrong_safety_mode(self):
     # No point, since we allow many diagnostic addresses
