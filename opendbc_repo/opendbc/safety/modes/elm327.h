@@ -5,6 +5,24 @@
 #include "opendbc/safety/modes/defaults.h"
 #include "opendbc/safety/modes/gm_bcm_blinker.h"
 
+#define GM_PARK_ASSIST_CMD 0x337U
+
+// 주차 보조 모듈이 평소에 보내는 0x337과 같은 형식인지 확인한다. 조향 요청과 작동 비트가 켜진 메시지는 막는다
+static bool gm_park_assist_idle_frame(const CANPacket_t *msg) {
+  bool valid = false;
+  if ((msg->bus == 2U) && (GET_LEN(msg) == 7U)) {
+    const uint32_t counter = msg->data[0] & 0x3U;
+    const uint32_t angle = ((uint32_t)msg->data[2] << 8) | msg->data[3];
+    const uint32_t checksum = (0x40000U - (angle + counter)) & 0x3FFFFU;
+    valid = (msg->data[0] == (counter | (((4U - counter) & 0x3U) << 4))) &&
+            (msg->data[1] == 0U) &&
+            (msg->data[4] == ((counter << 2) | (checksum >> 16))) &&
+            (msg->data[5] == ((checksum >> 8) & 0xFFU)) &&
+            (msg->data[6] == (checksum & 0xFFU));
+  }
+  return valid;
+}
+
 static bool elm327_tx_hook(const CANPacket_t *msg) {
   const unsigned int GM_CAMERA_DIAG_ADDR = 0x24BU;
   const unsigned int GM_PARK_ASSIST_DIAG_ADDR = 0x259U;
@@ -13,7 +31,7 @@ static bool elm327_tx_hook(const CANPacket_t *msg) {
   uint32_t len = GET_LEN(msg);
 
   // All ISO 15765-4 messages must be 8 bytes long
-  if (len != 8U) {
+  if ((len != 8U) && (msg->addr != GM_PARK_ASSIST_CMD)) {
     tx = false;
   }
 
@@ -22,7 +40,7 @@ static bool elm327_tx_hook(const CANPacket_t *msg) {
   if ((msg->addr != 0x18DB33F1U) && ((msg->addr & 0x1FFF00FFU) != 0x18DA00F1U) &&
       ((msg->addr & 0x1FFFFF00U) != 0x600U) && ((msg->addr & 0x1FFFFF00U) != 0x700U) &&
       (msg->addr != GM_CAMERA_DIAG_ADDR) && (msg->addr != GM_BCM_DIAG_ADDR) &&
-      (msg->addr != GM_PARK_ASSIST_DIAG_ADDR)) {
+      (msg->addr != GM_PARK_ASSIST_DIAG_ADDR) && (msg->addr != GM_PARK_ASSIST_CMD)) {
     tx = false;
   }
 
@@ -41,6 +59,10 @@ static bool elm327_tx_hook(const CANPacket_t *msg) {
     if (!allowed) {
       tx = false;
     }
+  }
+
+  if ((msg->addr == GM_PARK_ASSIST_CMD) && !gm_park_assist_idle_frame(msg)) {
+    tx = false;
   }
 
   // GM camera uses non-standard diagnostic address, this has no control message address collisions

@@ -9,6 +9,7 @@ from opendbc.safety.tests.test_defaults import TestDefaultRxHookBase
 GM_CAMERA_DIAG_ADDR = 0x24B
 GM_BCM_DIAG_ADDR = 0x241
 GM_PARK_ASSIST_DIAG_ADDR = 0x259
+GM_PARK_ASSIST_CMD = 0x337
 
 
 class TestElm327(TestDefaultRxHookBase):
@@ -84,6 +85,29 @@ class TestElm327(TestDefaultRxHookBase):
       for service in range(0x100):
         dat = bytes([length, service]) + bytes(6)
         self.assertEqual(dat in allowed, self._tx(common.make_msg(2, GM_PARK_ASSIST_DIAG_ADDR, dat=dat)))
+
+  @staticmethod
+  def _park_assist_cmd(angle, counter, start=0, active=0):
+    checksum = -(active * 0x20000 + (angle & 0xFFFF) + counter) & 0x3FFFF
+    return bytes([counter | (start << 3) | ((-(counter + start) & 0x3) << 4), active << 1]) + \
+      (angle & 0xFFFF).to_bytes(2, "big") + bytes([(counter << 2) | (checksum >> 16), (checksum >> 8) & 0xFF, checksum & 0xFF])
+
+  def test_gm_park_assist_cmd_idle_only(self):
+    for angle in (-8000, -115, -8, -1, 0, 1, 689, 4619, 8000):
+      for counter in range(4):
+        dat = self._park_assist_cmd(angle, counter)
+        for bus in range(4):
+          self.assertEqual(bus == 2, self._tx(common.make_msg(bus, GM_PARK_ASSIST_CMD, dat=dat)))
+        self.assertFalse(self._tx(common.make_msg(2, GM_PARK_ASSIST_CMD, dat=dat + b"\x00")))
+        self.assertFalse(self._tx(common.make_msg(2, GM_PARK_ASSIST_CMD, dat=dat[:6])))
+        # 체크섬이 맞아도 조향 요청이나 작동 비트가 있으면 막혀야 한다
+        for start, active in ((1, 0), (0, 1), (1, 1)):
+          self.assertFalse(self._tx(common.make_msg(2, GM_PARK_ASSIST_CMD, dat=self._park_assist_cmd(angle, counter, start, active))))
+        # 한 바이트만 달라도 막혀야 한다
+        for i in range(7):
+          for v in range(0x100):
+            changed = dat[:i] + bytes([v]) + dat[i + 1:]
+            self.assertEqual(changed == dat, self._tx(common.make_msg(2, GM_PARK_ASSIST_CMD, dat=changed)))
 
   def test_tx_hook_on_wrong_safety_mode(self):
     # No point, since we allow many diagnostic addresses
