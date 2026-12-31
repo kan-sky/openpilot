@@ -27,12 +27,20 @@ KI = 0.15
 INTERP_SPEEDS = [1, 1.5, 2.0, 3.0, 5, 7.5, 10, 15, 30]
 KP_INTERP = [250, 120, 65, 30, 11.5, 5.5, 3.5, 2.0, KP]
 
+# Kans: 설정값 Kp만 쓰면 저속에서는 핸들이 크게 어긋나도 횡가속도 오차가 작아 토크를 거의 쓰지 않으므로 KP_INTERP로 저속 Kp를 키운다
+# 그대로 쓰면 주행 로그 모의 계산에서 핸들이 좌우로 흔들려 일부만 쓴다 (설정값 1.35이면 약 31km/h 아래에서만 커짐)
+LOW_SPEED_KP_SCALE = 0.3
+
 LP_FILTER_CUTOFF_HZ = 1.2
 JERK_LOOKAHEAD_SECONDS = 0.19
 JERK_GAIN = 0.3
 LAT_ACCEL_REQUEST_BUFFER_SECONDS = 1.0
 NO_OUTWARD_CORRECTION_LAT_ACCEL = 3.0  # m/s^2
 VERSION = 1
+
+def get_speed_kp(kp):
+  return INTERP_SPEEDS, [max(kp, k * LOW_SPEED_KP_SCALE) for k in KP_INTERP]
+
 
 class LatControlTorque(LatControl):
   def __init__(self, CP, CI, dt):
@@ -51,7 +59,7 @@ class LatControlTorque(LatControl):
     self.jerk_filter = FirstOrderFilter(0.0, 1 / (2 * np.pi * LP_FILTER_CUTOFF_HZ), self.dt)
 
     # Kans: 토크 실시간 튜닝
-    # - Kp/Ki/Kf는 항상 설정값 사용 (LateralTorqueKpV/KiV/Kf)
+    # - Ki/Kf는 항상 설정값 사용 (LateralTorqueKiV/Kf), Kp는 설정값(LateralTorqueKpV)이 최솟값이고 저속에서 커짐
     # - 가속계수/마찰/오프셋: LateralTorqueCustom=1이면 모두 설정값, 0이면 모두 torqued 학습값 (학습값 없으면 차량 기본값)
     # 피드포워드 배율 kf는 공용 PIDController를 바꾸지 않고 여기서만 곱한다
     self.frame = 0
@@ -88,7 +96,7 @@ class LatControlTorque(LatControl):
 
   def update_tuning(self):
     self.lateralTorqueCustom = self.params.get_bool("LateralTorqueCustom")
-    self.pid._k_p = ([0.0], [self.params.get_float("LateralTorqueKpV") * 0.01])
+    self.pid._k_p = get_speed_kp(self.params.get_float("LateralTorqueKpV") * 0.01)
     self.pid._k_i = ([0.0], [self.params.get_float("LateralTorqueKiV") * 0.01])
     self.kf = self.params.get_float("LateralTorqueKf") * 0.01
     self.apply_torque_params()
