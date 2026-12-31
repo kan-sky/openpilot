@@ -130,8 +130,8 @@ class SteerTest(TakeoverTest):
       self.steering = False
       self.log("조향 놓음")
 
-  def run(self):
-    """핸들이 목표의 대부분을 움직였으면 True, 아니면 False."""
+  def request_steering(self):
+    """0x337을 이어받고 EPS가 조향을 받아들일 때까지 요청한다."""
     self.take_over()
     self.run_for(HOLD_TIME)
     if not self.sending or self.sent_count == 0:
@@ -158,6 +158,9 @@ class SteerTest(TakeoverTest):
         raise StopTest(f"EPS가 조향 요청을 받아들이지 않았습니다. 기다리는 동안 가장 큰 토크 {self.wait_torque:.2f} Nm")
     self.log(f"EPS가 {time.monotonic() - requested:.2f}초 만에 받아들임. 기다리는 동안 가장 큰 토크 {self.wait_torque:.2f} Nm")
 
+  def run(self):
+    """핸들이 목표의 대부분을 움직였으면 True, 아니면 False."""
+    self.request_steering()
     start = round(self.cmd)
     direction = -1 if start > 0 else 1
     self.move_to(start + direction * TRAVEL / UNIT, "돌리기")

@@ -8,7 +8,7 @@
 #define GM_PARK_ASSIST_CMD 0x337U
 #define GM_PARK_LKA_CMD 0x180U
 
-// 파라미터 2(주차 조향 시험)에서만 받는 신호. 순서는 아래 gm_park_rx_checks와 같다
+// 파라미터 2(주차 조향 시험)와 3(각도 유지 시험)에서만 받는 신호. 순서는 아래 gm_park_rx_checks와 같다
 #define GM_PARK_RX_COUNT 6
 
 static bool gm_park_signals_fresh(void) {
@@ -33,7 +33,7 @@ static bool gm_park_gear_allowed(void) {
 // EPS가 차선유지 신호가 없다고 판단하지 않도록 토크 0인 대기 메시지(0x180) 네 가지만 허용한다
 static bool gm_park_lka_idle_frame(const CANPacket_t *msg) {
   bool valid = false;
-  if (safety_setup.gm_park_steer_test && (msg->bus == 0U) && (GET_LEN(msg) == 4U)) {
+  if ((safety_setup.gm_park_steer_test || safety_setup.gm_park_hold_test) && (msg->bus == 0U) && (GET_LEN(msg) == 4U)) {
     const uint32_t counter = (msg->data[0] >> 4) & 0x3U;
     const uint32_t checksum = (0x1000U - counter) & 0xFFFU;
     valid = (msg->data[0] == (counter << 4)) && (msg->data[1] == 0U) &&
@@ -76,6 +76,43 @@ static bool gm_park_steer_allowed(int angle) {
   return allowed;
 }
 
+// 각도 유지 시험: R단에서 브레이크를 밟고 정지한 채 시작한다. EPS가 조향 중이면 D단으로 바꿔 저속으로 움직여도 되지만
+// 명령은 항상 현재 핸들 각도 근처여야 하므로 핸들을 다른 곳으로 돌릴 수 없다
+static bool gm_park_hold_allowed(int angle) {
+  const uint8_t GM_PARK_GEAR_R = 2U;
+  const uint8_t GM_PARK_GEAR_N = 3U;
+  const uint8_t GM_PARK_GEAR_D = 4U;
+  const uint8_t GM_PARK_MIN_BRAKE = 20U;
+  const int GM_PARK_MAX_HOLD_SPEED = 482;  // 15 km/h (0.0311 km/h 단위)
+  const int GM_PARK_MAX_HOLD_OFFSET = 48;  // 3도
+  const int GM_PARK_MAX_HOLD_STEP = 24;  // 메시지 하나에 1.5도
+  const int GM_PARK_MAX_HOLD_ANGLE = 1440;  // 90도
+  const int GM_PARK_MAX_HOLD_TORQUE = 400;  // 4 Nm
+  const uint32_t GM_PARK_MIN_PERIOD = 5000U;  // us
+
+  const bool first = !safety.gm_park_steering;
+  const int last_angle = first ? safety.gm_park_angle : safety.gm_park_last_angle;
+  const bool stopped = !safety.vehicle_moving;
+  const bool start_ok = (safety.gm_park_gear == GM_PARK_GEAR_R) && stopped && (safety.gm_park_brake >= GM_PARK_MIN_BRAKE);
+  const bool shift_ok = (safety.gm_park_gear == GM_PARK_GEAR_N) && stopped;
+  const bool drive_ok = (safety.gm_park_gear == GM_PARK_GEAR_D) && (safety.gm_park_speed <= GM_PARK_MAX_HOLD_SPEED);
+
+  bool allowed = safety_setup.gm_park_hold_test && gm_park_signals_fresh();
+  allowed = allowed && (start_ok || (!first && safety.gm_park_eps_steering && (shift_ok || drive_ok)));
+  allowed = allowed && !safety_max_limit_check(safety.gm_park_torque, GM_PARK_MAX_HOLD_TORQUE, -GM_PARK_MAX_HOLD_TORQUE);
+  allowed = allowed && !safety_max_limit_check(angle - safety.gm_park_angle, GM_PARK_MAX_HOLD_OFFSET, -GM_PARK_MAX_HOLD_OFFSET);
+  allowed = allowed && !safety_max_limit_check(angle, GM_PARK_MAX_HOLD_ANGLE, -GM_PARK_MAX_HOLD_ANGLE);
+  allowed = allowed && !safety_max_limit_check(angle - last_angle, GM_PARK_MAX_HOLD_STEP, -GM_PARK_MAX_HOLD_STEP);
+  allowed = allowed && (first || (safety_get_ts_elapsed(safety_ts, safety.gm_park_tx_us) >= GM_PARK_MIN_PERIOD));
+
+  if (allowed) {
+    safety.gm_park_steering = true;
+    safety.gm_park_last_angle = angle;
+    safety.gm_park_tx_us = safety_ts;
+  }
+  return allowed;
+}
+
 // 0x337의 카운터와 체크섬이 맞는지 확인하고, 조향 요청이 있으면 위 조건까지 본다
 static bool gm_park_assist_cmd_allowed(const CANPacket_t *msg) {
   bool allowed = false;
@@ -91,7 +128,8 @@ static bool gm_park_assist_cmd_allowed(const CANPacket_t *msg) {
                        (msg->data[5] == ((checksum >> 8) & 0xFFU)) &&
                        (msg->data[6] == (checksum & 0xFFU));
     if (valid && (active == 1U)) {
-      allowed = gm_park_steer_allowed(to_signed(angle, 16));
+      const int cmd_angle = to_signed(angle, 16);
+      allowed = safety_setup.gm_park_hold_test ? gm_park_hold_allowed(cmd_angle) : gm_park_steer_allowed(cmd_angle);
     } else if (valid && (start == 0U)) {
       allowed = true;
       safety.gm_park_steering = false;
@@ -119,12 +157,16 @@ static void elm327_rx_hook(const CANPacket_t *msg) {
     safety.gm_park_brake = msg->data[1];
   }
   if (msg->addr == 0x34AU) {
-    safety.vehicle_moving = (GET_BYTES_BE(msg, 0, 2) != 0U) || (GET_BYTES_BE(msg, 2, 2) != 0U);
+    const int left = GET_BYTES_BE(msg, 0, 2);
+    const int right = GET_BYTES_BE(msg, 2, 2);
+    safety.gm_park_speed = (left > right) ? left : right;
+    safety.vehicle_moving = safety.gm_park_speed != 0;
   }
 }
 
 static safety_config elm327_init(uint16_t param) {
   const uint16_t GM_PARK_STEER_TEST_PARAM = 2U;
+  const uint16_t GM_PARK_HOLD_TEST_PARAM = 3U;
 
   static const RxCheck gm_park_rx_checks[GM_PARK_RX_COUNT] = {
     {.msg = {{0x1E5, 0, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
@@ -137,7 +179,8 @@ static safety_config elm327_init(uint16_t param) {
 
   safety_config ret = nooutput_init(param);
   safety_setup.gm_park_steer_test = param == GM_PARK_STEER_TEST_PARAM;
-  if (safety_setup.gm_park_steer_test) {
+  safety_setup.gm_park_hold_test = param == GM_PARK_HOLD_TEST_PARAM;
+  if (safety_setup.gm_park_steer_test || safety_setup.gm_park_hold_test) {
     ret.rx_checks = gm_park_rx_checks;
     ret.rx_checks_len = GM_PARK_RX_COUNT;
   }

@@ -168,7 +168,7 @@ class TestElm327GmParkSteer(TestElm327):
     self.assertFalse(self._steer(self.START, start=1, active=0))
 
   def test_only_param_2(self):
-    for param in (0, 1, 3, 0xFFFF):
+    for param in (0, 1, 4, 0xFFFF):
       self.safety.set_safety_hooks(CarParams.SafetyModel.elm327, param)
       self.assertFalse(self._steer(self.START), param)
       self.assertTrue(self._steer(self.START, active=0), param)
@@ -248,7 +248,7 @@ class TestElm327GmParkSteer(TestElm327):
         checksum = (0x1000 - 0x800 - (torque & 0x7FF) - counter) & 0xFFF
         dat = bytes([(counter << 4) | 0x8 | ((torque >> 8) & 0x7), torque & 0xFF, checksum >> 8, checksum & 0xFF])
         self.assertFalse(self._tx(common.make_msg(0, 0x180, dat=dat)))
-    for param in (0, 1, 3):
+    for param in (0, 1, 4):
       self.safety.set_safety_hooks(CarParams.SafetyModel.elm327, param)
       for dat in allowed:
         self.assertFalse(self._tx(common.make_msg(0, 0x180, dat=dat)))
@@ -258,6 +258,69 @@ class TestElm327GmParkSteer(TestElm327):
       self._idle()
       for i in range(1, 30):
         self.assertEqual(i * 20 < 300, self._steer(self.START, skip=addr), (hex(addr), i))
+
+
+class TestElm327GmParkHold(TestElm327GmParkSteer):
+  """파라미터 3: R단에서 시작해 현재 핸들 각도만 따라가며 D단 저속까지 이어지는지 보는 시험"""
+
+  def setUp(self):
+    super().setUp()
+    self.safety.set_safety_hooks(CarParams.SafetyModel.elm327, 3)
+    self.safety.init_tests()
+    self.gear, self.brake, self.eps = 2, 60, 1
+
+  def _start(self):
+    self.gear, self.brake, self.wheel, self.torque, self.eps = 2, 60, 0, 0, 1
+    self._idle()
+
+  def test_travel_limit(self):
+    # 핸들이 같이 움직이면 따라가되 가운데에서 90도까지만
+    for sign in (-1, 1):
+      self.angle = 0
+      self._start()
+      for d in range(0, 1441, 24):
+        self.angle = sign * d
+        self.assertTrue(self._steer(sign * d))
+      self.assertFalse(self._steer(sign * 1441))
+
+  def test_step_limit(self):
+    for step in range(-40, 41):
+      self._start()
+      self.assertTrue(self._steer(self.START))
+      self.assertEqual(abs(step) <= 24, self._steer(self.START + step))
+
+  def test_offset_from_wheel(self):
+    for self.eps in (1, 2):
+      for sign in (-1, 1):
+        self._idle()
+        for d in range(0, 97, 4):
+          self.assertEqual(d <= 48, self._steer(self.START + sign * d))
+
+  def test_parked_and_hands_off(self):
+    # 시작은 R단, 정지, 브레이크일 때만. 이어 가는 것은 EPS가 조향 중일 때만 N단 정지나 D단 저속까지
+    for first in (True, False):
+      for eps in range(4):
+        for gear in range(16):
+          for brake in (0, 19, 20, 60):
+            for wheel in (0, 1, 482, 483, 0xFFFF):
+              self._start()
+              if not first:
+                self.assertTrue(self._steer(self.START))
+              self.eps, self.gear, self.brake, self.wheel = eps, gear, brake, wheel
+              start = gear == 2 and wheel == 0 and brake >= 20
+              keep = not first and eps == 2 and ((gear == 3 and wheel == 0) or (gear == 4 and wheel <= 482))
+              self.assertEqual(start or keep, self._steer(self.START), (first, eps, gear, brake, wheel))
+    self._start()
+    for torque in range(-1024, 1024):
+      self.torque = torque
+      self.assertEqual(abs(torque) <= 400, self._steer(self.START))
+
+  def test_no_restart_while_driving(self):
+    self.assertTrue(self._steer(self.START))
+    self.eps, self.gear, self.brake, self.wheel = 2, 4, 0, 300
+    self.assertTrue(self._steer(self.START))
+    self._idle()
+    self.assertFalse(self._steer(self.START, start=1))
 
 
 if __name__ == "__main__":

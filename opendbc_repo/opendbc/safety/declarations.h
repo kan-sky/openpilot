@@ -331,6 +331,7 @@ typedef struct {
   bool gm_park_steering;
   bool gm_park_eps_steering;
   int gm_park_angle;
+  int gm_park_speed;
   int gm_park_torque;
   int gm_park_start_angle;
   int gm_park_last_angle;
@@ -419,6 +420,7 @@ typedef struct {
   uint8_t gm_hold_tx_bus;
   bool gm_cc_long;
   bool gm_park_steer_test;
+  bool gm_park_hold_test;
   bool enable_gas_interceptor;
 
   bool honda_alt_brake_msg;
