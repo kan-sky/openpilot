@@ -25,7 +25,10 @@ EPS_FAULT = 3
 TRAVEL = 10.0  # 도
 RATE = 10.0  # 도/s
 MAX_OFFSET = 13.0  # 도: 시작 각도에서 핸들이 이보다 벗어나면 중단
-MAX_DRIVER_TORQUE = 1.5  # Nm
+MAX_TORQUE_BEFORE = 1.5  # Nm: 요청하기 전
+# EPS는 요청을 받으면 받아들이기 전에 핸들을 잠깐 흔든다. 순정 기록에서 2.8 Nm까지 나왔다
+MAX_TORQUE_WAITING = 3.5  # Nm
+MAX_TORQUE_STEERING = 2.0  # Nm
 REQUEST_START_COUNT = 6  # 순정은 처음 6개에만 시작 표시를 넣는다
 REQUEST_TIMEOUT = 4.0  # s
 HOLD_TIME = 1.0  # s
@@ -57,7 +60,7 @@ class SteerTest(TakeoverTest):
     self.last_lka = 0.0
     self.driver_input = None
     self.start_angle = None
-    self.max_torque = self.max_lag = 0.0
+    self.max_torque = self.max_lag = self.wait_torque = 0.0
 
   def on_message(self, addr, dat, bus):
     if bus == MAIN_BUS and addr == PSCM_STATUS and len(dat) == 8:
@@ -99,8 +102,9 @@ class SteerTest(TakeoverTest):
       return
     if self.eps_state == EPS_FAULT:
       raise StopTest("EPS가 이상을 표시했습니다 (상태 3)")
-    if self.torque is None or abs(self.torque) > MAX_DRIVER_TORQUE:
-      raise StopTest(f"핸들에 힘이 감지됐습니다 ({self.torque} Nm)")
+    self.wait_torque = max(self.wait_torque, abs(self.torque)) if self.target is None else self.wait_torque
+    if abs(self.torque) > (MAX_TORQUE_WAITING if self.target is None else MAX_TORQUE_STEERING):
+      raise StopTest(f"핸들에 힘이 감지됐습니다 ({self.torque:.2f} Nm)")
     if abs(self.angle - self.start_angle) * UNIT > MAX_OFFSET:
       raise StopTest("핸들이 시험 범위를 벗어났습니다")
     if self.target is not None:
@@ -133,7 +137,7 @@ class SteerTest(TakeoverTest):
       raise StopTest("0x337이 섀시 버스로 나가지 않았습니다")
     if self.eps_state != EPS_READY:
       raise StopTest(f"이어받은 뒤 EPS 상태가 1이 아닙니다 ({self.eps_state})")
-    if self.torque is None or abs(self.torque) > MAX_DRIVER_TORQUE:
+    if self.torque is None or abs(self.torque) > MAX_TORQUE_BEFORE:
       raise StopTest(f"핸들에 힘이 감지됐습니다 ({self.torque} Nm). 손을 떼고 다시 실행하세요")
 
     end = time.monotonic() + LKA_WAIT
@@ -150,8 +154,8 @@ class SteerTest(TakeoverTest):
     while self.eps_state != EPS_STEERING:
       self.run_for(0.02)
       if time.monotonic() - requested > REQUEST_TIMEOUT:
-        raise StopTest("EPS가 조향 요청을 받아들이지 않았습니다. 핸들은 움직이지 않았습니다")
-    self.log(f"EPS가 {time.monotonic() - requested:.2f}초 만에 받아들임")
+        raise StopTest(f"EPS가 조향 요청을 받아들이지 않았습니다. 기다리는 동안 가장 큰 토크 {self.wait_torque:.2f} Nm")
+    self.log(f"EPS가 {time.monotonic() - requested:.2f}초 만에 받아들임. 기다리는 동안 가장 큰 토크 {self.wait_torque:.2f} Nm")
 
     start = round(self.cmd)
     direction = -1 if start > 0 else 1

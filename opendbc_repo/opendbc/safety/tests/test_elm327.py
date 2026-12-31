@@ -124,6 +124,7 @@ class TestElm327GmParkSteer(TestElm327):
     self.safety.init_tests()
     self.now = 1000000
     self.angle, self.torque, self.gear, self.wheel, self.brake = self.START, 0, 1, 0, 0
+    self.eps = 2
 
   def test_rx_hook(self):
     pass  # 이 파라미터는 길이가 맞는 GM 신호만 받는다
@@ -135,11 +136,12 @@ class TestElm327GmParkSteer(TestElm327):
       0x184: bytes(6) + (self.torque & 0x7FF).to_bytes(2, "big"),
       0x1F5: bytes([0, 0, 0, self.gear, 0, 0, 0, 0]),
       0xF1: bytes([0, self.brake, 0, 0, 0, 0]),
+      0x335: bytes([self.eps, 0, 0, 0]),
       0x34A: bytes(2) + self.wheel.to_bytes(2, "big") + bytes(1),
     }
     for addr, dat in msgs.items():
       if addr != skip:
-        self._rx(common.make_msg(0, addr, dat=dat))
+        self._rx(common.make_msg(2 if addr == 0x335 else 0, addr, dat=dat))
 
   def _steer(self, angle, start=0, active=1, dt=20000, skip=None):
     self.now += dt
@@ -217,9 +219,18 @@ class TestElm327GmParkSteer(TestElm327):
       self.wheel = wheel
       self.assertFalse(self._steer(self.START))
     self.wheel = 0
-    for torque in range(-1024, 1024):
-      self.torque = torque
-      self.assertEqual(abs(torque) <= 200, self._steer(self.START))
+    for self.eps, limit in ((0, 400), (1, 400), (2, 250), (3, 400)):
+      for torque in range(-1024, 1024):
+        self.torque = torque
+        self.assertEqual(abs(torque) <= limit, self._steer(self.START))
+
+  def test_offset_from_wheel(self):
+    # EPS가 받아들이기 전에는 현재 핸들 각도에서 3도, 뒤에는 15도까지
+    for self.eps, limit in ((1, 48), (2, 240)):
+      for sign in (-1, 1):
+        self._idle()
+        for d in range(0, 241, 4):
+          self.assertEqual(d <= limit, self._steer(self.START + sign * d), (self.eps, d))
 
   def test_lka_idle_only(self):
     allowed = {bytes.fromhex(d) for d in ("00000000", "10000FFF", "20000FFE", "30000FFD")}
@@ -243,7 +254,7 @@ class TestElm327GmParkSteer(TestElm327):
         self.assertFalse(self._tx(common.make_msg(0, 0x180, dat=dat)))
 
   def test_stale_signals(self):
-    for addr in (0x1E5, 0x184, 0x1F5, 0xF1, 0x34A):
+    for addr in (0x1E5, 0x184, 0x1F5, 0xF1, 0x335, 0x34A):
       self._idle()
       for i in range(1, 30):
         self.assertEqual(i * 20 < 300, self._steer(self.START, skip=addr), (hex(addr), i))

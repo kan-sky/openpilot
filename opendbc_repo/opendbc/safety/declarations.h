@@ -329,6 +329,7 @@ typedef struct {
   uint8_t gm_park_gear;
   uint8_t gm_park_brake;
   bool gm_park_steering;
+  bool gm_park_eps_steering;
   int gm_park_angle;
   int gm_park_torque;
   int gm_park_start_angle;

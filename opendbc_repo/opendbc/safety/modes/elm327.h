@@ -9,7 +9,7 @@
 #define GM_PARK_LKA_CMD 0x180U
 
 // 파라미터 2(주차 조향 시험)에서만 받는 신호. 순서는 아래 gm_park_rx_checks와 같다
-#define GM_PARK_RX_COUNT 5
+#define GM_PARK_RX_COUNT 6
 
 static bool gm_park_signals_fresh(void) {
   const uint32_t GM_PARK_RX_TIMEOUT = 300000U;  // us
@@ -46,15 +46,21 @@ static bool gm_park_steer_allowed(int angle) {
   const int GM_PARK_MAX_TRAVEL = 240;  // 15도
   const int GM_PARK_MAX_STEP = 8;  // 메시지 하나에 0.5도
   const uint32_t GM_PARK_MIN_PERIOD = 5000U;  // us
-  const int GM_PARK_MAX_DRIVER_TORQUE = 200;  // 2 Nm
+  // EPS는 요청을 받으면 받아들이기 전에 핸들을 잠깐 흔들어 토크가 3 Nm 가까이 나온다
+  const int GM_PARK_MAX_TORQUE_WAITING = 400;  // 4 Nm
+  const int GM_PARK_MAX_TORQUE_STEERING = 250;  // 2.5 Nm
+  const int GM_PARK_MAX_OFFSET_WAITING = 48;  // 3도: 받아들이기 전에는 현재 각도만 따라간다
 
   const bool first = !safety.gm_park_steering;
   const int start_angle = first ? safety.gm_park_angle : safety.gm_park_start_angle;
   const int last_angle = first ? safety.gm_park_angle : safety.gm_park_last_angle;
+  const int max_torque = safety.gm_park_eps_steering ? GM_PARK_MAX_TORQUE_STEERING : GM_PARK_MAX_TORQUE_WAITING;
+  const int max_offset = safety.gm_park_eps_steering ? GM_PARK_MAX_TRAVEL : GM_PARK_MAX_OFFSET_WAITING;
 
   bool allowed = safety_setup.gm_park_steer_test && gm_park_signals_fresh();
   allowed = allowed && gm_park_gear_allowed() && !safety.vehicle_moving;
-  allowed = allowed && !safety_max_limit_check(safety.gm_park_torque, GM_PARK_MAX_DRIVER_TORQUE, -GM_PARK_MAX_DRIVER_TORQUE);
+  allowed = allowed && !safety_max_limit_check(safety.gm_park_torque, max_torque, -max_torque);
+  allowed = allowed && !safety_max_limit_check(angle - safety.gm_park_angle, max_offset, -max_offset);
   allowed = allowed && !safety_max_limit_check(angle - start_angle, GM_PARK_MAX_TRAVEL, -GM_PARK_MAX_TRAVEL);
   allowed = allowed && !safety_max_limit_check(safety.gm_park_angle - start_angle, GM_PARK_MAX_TRAVEL, -GM_PARK_MAX_TRAVEL);
   allowed = allowed && !safety_max_limit_check(angle - last_angle, GM_PARK_MAX_STEP, -GM_PARK_MAX_STEP);
@@ -105,6 +111,9 @@ static void elm327_rx_hook(const CANPacket_t *msg) {
   if (msg->addr == 0x1F5U) {
     safety.gm_park_gear = msg->data[3] & 0xFU;
   }
+  if (msg->addr == 0x335U) {
+    safety.gm_park_eps_steering = (msg->data[0] & 0x3U) == 2U;
+  }
   if (msg->addr == 0xF1U) {
     safety.gm_park_brake = msg->data[1];
   }
@@ -121,6 +130,7 @@ static safety_config elm327_init(uint16_t param) {
     {.msg = {{0x184, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{0x1F5, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{0xF1, 0, 6, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0x335, 2, 4, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{0x34A, 0, 5, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
