@@ -115,7 +115,7 @@ class TestElm327(TestDefaultRxHookBase):
 
 
 class TestElm327GmParkSteer(TestElm327):
-  """파라미터 2: P단이나 R단 정지 상태에서 핸들을 조금 돌려 보는 주차 시험"""
+  """파라미터 2: P단이나 R·D단 정지 상태에서 핸들을 조금 돌려 보는 주차 시험"""
   START = -115
 
   def setUp(self):
@@ -205,15 +205,15 @@ class TestElm327GmParkSteer(TestElm327):
     for gear in range(16):
       self.gear = gear
       self.assertEqual(gear == 1, self._steer(self.START))
-    # R단은 브레이크를 확실히 밟고 있을 때만
+    # R단과 D단은 브레이크를 확실히 밟고 있을 때만
     for gear in range(16):
       self.gear = gear
       for brake in range(0x100):
         self.brake = brake
-        self.assertEqual(gear == 1 or (gear == 2 and brake >= 20), self._steer(self.START), (gear, brake))
-    self.gear, self.brake = 2, 60
+        self.assertEqual(gear == 1 or (gear in (2, 4) and brake >= 20), self._steer(self.START), (gear, brake))
     self.wheel = 1
-    self.assertFalse(self._steer(self.START))
+    for self.gear, self.brake in ((2, 60), (4, 60)):
+      self.assertFalse(self._steer(self.START))
     self.gear, self.brake = 1, 0
     for wheel in (1, 10, 0xFFFF):
       self.wheel = wheel

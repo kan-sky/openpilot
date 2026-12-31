@@ -6,6 +6,7 @@ openpilot을 끈 상태에서 실행하고 핸들에서 손을 뗀다. 가운데
 
   python scripts/volt_park_assist_steer_test.py            P단
   python scripts/volt_park_assist_steer_test.py --reverse  R단. 끝날 때까지 브레이크를 밟고 있어야 한다
+  python scripts/volt_park_assist_steer_test.py --drive    D단. 끝날 때까지 브레이크를 밟고 있어야 한다
 """
 import argparse
 import time
@@ -173,16 +174,25 @@ class SteerTest(TakeoverTest):
     return super().restore()
 
 
-class ReverseSteerTest(SteerTest):
-  GEAR_VALUE, GEAR_NAME = 2, "R단"
-
+class BrakeHeldSteerTest(SteerTest):
   def check_parked(self):
     super().check_parked()
     if self.brake is None or self.brake < MIN_BRAKE:
       raise StopTest(f"브레이크를 충분히 밟고 있지 않습니다 ({self.brake}). 끝까지 밟고 계세요")
 
 
+class ReverseSteerTest(BrakeHeldSteerTest):
+  GEAR_VALUE, GEAR_NAME = 2, "R단"
+
+
+class DriveSteerTest(BrakeHeldSteerTest):
+  GEAR_VALUE, GEAR_NAME = 4, "D단"
+
+
 if __name__ == "__main__":
   parser = argparse.ArgumentParser(description="볼트 자동주차 조향 주차 시험")
-  parser.add_argument("--reverse", action="store_true", help="R단에서 브레이크를 밟은 채 시험")
-  main(ReverseSteerTest if parser.parse_args().reverse else SteerTest)
+  gear = parser.add_mutually_exclusive_group()
+  gear.add_argument("--reverse", action="store_true", help="R단에서 브레이크를 밟은 채 시험")
+  gear.add_argument("--drive", action="store_true", help="D단에서 브레이크를 밟은 채 시험")
+  args = parser.parse_args()
+  main(ReverseSteerTest if args.reverse else DriveSteerTest if args.drive else SteerTest)

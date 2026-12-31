@@ -24,9 +24,10 @@ static bool gm_park_signals_fresh(void) {
 static bool gm_park_gear_allowed(void) {
   const uint8_t GM_PARK_GEAR_P = 1U;
   const uint8_t GM_PARK_GEAR_R = 2U;
+  const uint8_t GM_PARK_GEAR_D = 4U;
   const uint8_t GM_PARK_MIN_BRAKE = 20U;  // 살짝 밟은 정도는 인정하지 않는다
-  return (safety.gm_park_gear == GM_PARK_GEAR_P) ||
-         ((safety.gm_park_gear == GM_PARK_GEAR_R) && (safety.gm_park_brake >= GM_PARK_MIN_BRAKE));
+  const bool drive_gear = (safety.gm_park_gear == GM_PARK_GEAR_R) || (safety.gm_park_gear == GM_PARK_GEAR_D);
+  return (safety.gm_park_gear == GM_PARK_GEAR_P) || (drive_gear && (safety.gm_park_brake >= GM_PARK_MIN_BRAKE));
 }
 
 // EPS가 차선유지 신호가 없다고 판단하지 않도록 토크 0인 대기 메시지(0x180) 네 가지만 허용한다
@@ -41,7 +42,7 @@ static bool gm_park_lka_idle_frame(const CANPacket_t *msg) {
   return valid;
 }
 
-// 조향 명령은 P단이거나 R단에서 브레이크를 밟고, 정지하고, 핸들에서 손을 뗀 상태에서 시작 각도 근처로 천천히 움직이는 것만 허용한다
+// 조향 명령은 P단이거나 R·D단에서 브레이크를 밟고, 정지하고, 핸들에서 손을 뗀 상태에서 시작 각도 근처로 천천히 움직이는 것만 허용한다
 static bool gm_park_steer_allowed(int angle) {
   const int GM_PARK_MAX_TRAVEL = 240;  // 15도
   const int GM_PARK_MAX_STEP = 8;  // 메시지 하나에 0.5도
