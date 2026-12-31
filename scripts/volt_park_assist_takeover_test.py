@@ -42,7 +42,6 @@ RECOVERY_TIME = 7.0  # s: 복귀 명령을 놓쳐도 모듈이 스스로 돌아�
 KEEP_ALIVE_PERIOD = 2.0  # s
 HEARTBEAT_PERIOD = 0.5  # s: 5초 끊기면 판다가 송신을 끈다
 STATE_TIMEOUT = 0.5  # s: 기어와 휠 속도가 이보다 오래되면 중단
-GEAR_PARK = 1
 
 
 class StopTest(Exception):
@@ -68,6 +67,7 @@ def check_firmware(panda):
 class TakeoverTest:
   # 1: 버스 1을 OBD로 돌리지 않음. 이 모드에서는 순정 ASCM이 그대로 연결돼 있다
   SAFETY_PARAM = 1
+  GEAR_VALUE, GEAR_NAME = 1, "P단"
   RESULTS = {None: "판단하지 못함", True: "이어받는 동안 EPS 상태 1 유지", False: "이어받는 동안 EPS 상태가 바뀜"}
 
   def __init__(self, panda):
@@ -122,6 +122,9 @@ class TakeoverTest:
   def on_message(self, addr, dat, bus):
     pass
 
+  def on_tick(self, now):
+    pass
+
   def note_cmd(self, now):
     """순정과 우리 것을 합쳐 0x337이 가장 오래 끊긴 시간을 잰다."""
     if self.last_cmd_t is not None:
@@ -145,6 +148,7 @@ class TakeoverTest:
     if now - self.last_heartbeat >= HEARTBEAT_PERIOD:
       self.last_heartbeat = now
       self.panda.send_heartbeat(engaged=False)
+    self.on_tick(now)
     for addr, dat, bus in self.panda.can_recv():
       if bus == CHASSIS_BUS + SENT_OFFSET and addr == PARK_ASSIST_CMD:
         self.sent_count += 1
@@ -179,8 +183,8 @@ class TakeoverTest:
     now = time.monotonic()
     if self.gear is None or now - self.gear_t > STATE_TIMEOUT:
       raise StopTest("기어 신호가 없습니다. 차 전원을 켜고 다시 실행하세요")
-    if self.gear != GEAR_PARK:
-      raise StopTest(f"P단이 아닙니다 (기어 값 {self.gear})")
+    if self.gear != self.GEAR_VALUE:
+      raise StopTest(f"{self.GEAR_NAME}이 아닙니다 (기어 값 {self.gear})")
     if self.wheel is None or now - self.wheel_t > STATE_TIMEOUT:
       raise StopTest("휠 속도 신호가 없습니다")
     if self.wheel != 0:
@@ -228,7 +232,7 @@ class TakeoverTest:
   def take_over(self):
     self.run_for(1.0, checked=False)
     self.check_parked()
-    self.log("P단, 정지 확인")
+    self.log(f"{self.GEAR_NAME}, 정지 확인")
     before = self.measure(BASELINE_TIME)
     self.log(f"평소: 0x337 {BASELINE_TIME:.0f}초에 {before[(CHASSIS_BUS, PARK_ASSIST_CMD)]}개")
     if before[(CHASSIS_BUS, PARK_ASSIST_CMD)] == 0:

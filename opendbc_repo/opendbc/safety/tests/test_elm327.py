@@ -115,7 +115,7 @@ class TestElm327(TestDefaultRxHookBase):
 
 
 class TestElm327GmParkSteer(TestElm327):
-  """파라미터 2: P단에서 핸들을 조금 돌려 보는 주차 시험"""
+  """파라미터 2: P단이나 R단 정지 상태에서 핸들을 조금 돌려 보는 주차 시험"""
   START = -115
 
   def setUp(self):
@@ -123,7 +123,7 @@ class TestElm327GmParkSteer(TestElm327):
     self.safety.set_safety_hooks(CarParams.SafetyModel.elm327, 2)
     self.safety.init_tests()
     self.now = 1000000
-    self.angle, self.torque, self.gear, self.wheel = self.START, 0, 1, 0
+    self.angle, self.torque, self.gear, self.wheel, self.brake = self.START, 0, 1, 0, 0
 
   def test_rx_hook(self):
     pass  # 이 파라미터는 길이가 맞는 GM 신호만 받는다
@@ -134,6 +134,7 @@ class TestElm327GmParkSteer(TestElm327):
       0x1E5: b"\x5c" + (self.angle & 0xFFFF).to_bytes(2, "big") + bytes(5),
       0x184: bytes(6) + (self.torque & 0x7FF).to_bytes(2, "big"),
       0x1F5: bytes([0, 0, 0, self.gear, 0, 0, 0, 0]),
+      0xF1: bytes([0, self.brake, 0, 0, 0, 0]),
       0x34A: bytes(2) + self.wheel.to_bytes(2, "big") + bytes(1),
     }
     for addr, dat in msgs.items():
@@ -202,7 +203,16 @@ class TestElm327GmParkSteer(TestElm327):
     for gear in range(16):
       self.gear = gear
       self.assertEqual(gear == 1, self._steer(self.START))
-    self.gear = 1
+    # R단은 브레이크를 확실히 밟고 있을 때만
+    for gear in range(16):
+      self.gear = gear
+      for brake in range(0x100):
+        self.brake = brake
+        self.assertEqual(gear == 1 or (gear == 2 and brake >= 20), self._steer(self.START), (gear, brake))
+    self.gear, self.brake = 2, 60
+    self.wheel = 1
+    self.assertFalse(self._steer(self.START))
+    self.gear, self.brake = 1, 0
     for wheel in (1, 10, 0xFFFF):
       self.wheel = wheel
       self.assertFalse(self._steer(self.START))
@@ -211,8 +221,29 @@ class TestElm327GmParkSteer(TestElm327):
       self.torque = torque
       self.assertEqual(abs(torque) <= 200, self._steer(self.START))
 
+  def test_lka_idle_only(self):
+    allowed = {bytes.fromhex(d) for d in ("00000000", "10000FFF", "20000FFE", "30000FFD")}
+    for dat in allowed:
+      for bus in range(4):
+        self.assertEqual(bus == 0, self._tx(common.make_msg(bus, 0x180, dat=dat)))
+      self.assertFalse(self._tx(common.make_msg(0, 0x180, dat=dat + bytes(4))))
+      for i in range(4):
+        for v in range(0x100):
+          changed = dat[:i] + bytes([v]) + dat[i + 1:]
+          self.assertEqual(changed in allowed, self._tx(common.make_msg(0, 0x180, dat=changed)))
+    # 조향이 켜진 메시지는 체크섬이 맞아도 막혀야 한다
+    for torque in (-300, -1, 0, 1, 300):
+      for counter in range(4):
+        checksum = (0x1000 - 0x800 - (torque & 0x7FF) - counter) & 0xFFF
+        dat = bytes([(counter << 4) | 0x8 | ((torque >> 8) & 0x7), torque & 0xFF, checksum >> 8, checksum & 0xFF])
+        self.assertFalse(self._tx(common.make_msg(0, 0x180, dat=dat)))
+    for param in (0, 1, 3):
+      self.safety.set_safety_hooks(CarParams.SafetyModel.elm327, param)
+      for dat in allowed:
+        self.assertFalse(self._tx(common.make_msg(0, 0x180, dat=dat)))
+
   def test_stale_signals(self):
-    for addr in (0x1E5, 0x184, 0x1F5, 0x34A):
+    for addr in (0x1E5, 0x184, 0x1F5, 0xF1, 0x34A):
       self._idle()
       for i in range(1, 30):
         self.assertEqual(i * 20 < 300, self._steer(self.START, skip=addr), (hex(addr), i))

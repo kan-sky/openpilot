@@ -326,7 +326,8 @@ typedef struct {
   bool gm_prev_apply;  // 2CB apply 상승 에지 판정용 (AOL 권한 부여)
 
   // GM 주차 보조 조향 주차 시험
-  bool gm_park_gear;
+  uint8_t gm_park_gear;
+  uint8_t gm_park_brake;
   bool gm_park_steering;
   int gm_park_angle;
   int gm_park_torque;

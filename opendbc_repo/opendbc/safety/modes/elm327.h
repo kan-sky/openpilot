@@ -6,9 +6,10 @@
 #include "opendbc/safety/modes/gm_bcm_blinker.h"
 
 #define GM_PARK_ASSIST_CMD 0x337U
+#define GM_PARK_LKA_CMD 0x180U
 
 // 파라미터 2(주차 조향 시험)에서만 받는 신호. 순서는 아래 gm_park_rx_checks와 같다
-#define GM_PARK_RX_COUNT 4
+#define GM_PARK_RX_COUNT 5
 
 static bool gm_park_signals_fresh(void) {
   const uint32_t GM_PARK_RX_TIMEOUT = 300000U;  // us
@@ -20,7 +21,27 @@ static bool gm_park_signals_fresh(void) {
   return fresh;
 }
 
-// 조향 명령은 P단, 정지, 핸들에서 손을 뗀 상태에서 시작 각도 근처로 천천히 움직이는 것만 허용한다
+static bool gm_park_gear_allowed(void) {
+  const uint8_t GM_PARK_GEAR_P = 1U;
+  const uint8_t GM_PARK_GEAR_R = 2U;
+  const uint8_t GM_PARK_MIN_BRAKE = 20U;  // 살짝 밟은 정도는 인정하지 않는다
+  return (safety.gm_park_gear == GM_PARK_GEAR_P) ||
+         ((safety.gm_park_gear == GM_PARK_GEAR_R) && (safety.gm_park_brake >= GM_PARK_MIN_BRAKE));
+}
+
+// EPS가 차선유지 신호가 없다고 판단하지 않도록 토크 0인 대기 메시지(0x180) 네 가지만 허용한다
+static bool gm_park_lka_idle_frame(const CANPacket_t *msg) {
+  bool valid = false;
+  if (safety_setup.gm_park_steer_test && (msg->bus == 0U) && (GET_LEN(msg) == 4U)) {
+    const uint32_t counter = (msg->data[0] >> 4) & 0x3U;
+    const uint32_t checksum = (0x1000U - counter) & 0xFFFU;
+    valid = (msg->data[0] == (counter << 4)) && (msg->data[1] == 0U) &&
+            (msg->data[2] == (checksum >> 8)) && (msg->data[3] == (checksum & 0xFFU));
+  }
+  return valid;
+}
+
+// 조향 명령은 P단이거나 R단에서 브레이크를 밟고, 정지하고, 핸들에서 손을 뗀 상태에서 시작 각도 근처로 천천히 움직이는 것만 허용한다
 static bool gm_park_steer_allowed(int angle) {
   const int GM_PARK_MAX_TRAVEL = 240;  // 15도
   const int GM_PARK_MAX_STEP = 8;  // 메시지 하나에 0.5도
@@ -32,7 +53,7 @@ static bool gm_park_steer_allowed(int angle) {
   const int last_angle = first ? safety.gm_park_angle : safety.gm_park_last_angle;
 
   bool allowed = safety_setup.gm_park_steer_test && gm_park_signals_fresh();
-  allowed = allowed && safety.gm_park_gear && !safety.vehicle_moving;
+  allowed = allowed && gm_park_gear_allowed() && !safety.vehicle_moving;
   allowed = allowed && !safety_max_limit_check(safety.gm_park_torque, GM_PARK_MAX_DRIVER_TORQUE, -GM_PARK_MAX_DRIVER_TORQUE);
   allowed = allowed && !safety_max_limit_check(angle - start_angle, GM_PARK_MAX_TRAVEL, -GM_PARK_MAX_TRAVEL);
   allowed = allowed && !safety_max_limit_check(safety.gm_park_angle - start_angle, GM_PARK_MAX_TRAVEL, -GM_PARK_MAX_TRAVEL);
@@ -82,7 +103,10 @@ static void elm327_rx_hook(const CANPacket_t *msg) {
     safety.gm_park_torque = to_signed(GET_BYTES_BE(msg, 6, 2) & 0x7FFU, 11);
   }
   if (msg->addr == 0x1F5U) {
-    safety.gm_park_gear = (msg->data[3] & 0xFU) == 1U;
+    safety.gm_park_gear = msg->data[3] & 0xFU;
+  }
+  if (msg->addr == 0xF1U) {
+    safety.gm_park_brake = msg->data[1];
   }
   if (msg->addr == 0x34AU) {
     safety.vehicle_moving = (GET_BYTES_BE(msg, 0, 2) != 0U) || (GET_BYTES_BE(msg, 2, 2) != 0U);
@@ -96,6 +120,7 @@ static safety_config elm327_init(uint16_t param) {
     {.msg = {{0x1E5, 0, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{0x184, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{0x1F5, 0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{0xF1, 0, 6, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
     {.msg = {{0x34A, 0, 5, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
@@ -116,7 +141,7 @@ static bool elm327_tx_hook(const CANPacket_t *msg) {
   uint32_t len = GET_LEN(msg);
 
   // All ISO 15765-4 messages must be 8 bytes long
-  if ((len != 8U) && (msg->addr != GM_PARK_ASSIST_CMD)) {
+  if ((len != 8U) && (msg->addr != GM_PARK_ASSIST_CMD) && (msg->addr != GM_PARK_LKA_CMD)) {
     tx = false;
   }
 
@@ -125,7 +150,8 @@ static bool elm327_tx_hook(const CANPacket_t *msg) {
   if ((msg->addr != 0x18DB33F1U) && ((msg->addr & 0x1FFF00FFU) != 0x18DA00F1U) &&
       ((msg->addr & 0x1FFFFF00U) != 0x600U) && ((msg->addr & 0x1FFFFF00U) != 0x700U) &&
       (msg->addr != GM_CAMERA_DIAG_ADDR) && (msg->addr != GM_BCM_DIAG_ADDR) &&
-      (msg->addr != GM_PARK_ASSIST_DIAG_ADDR) && (msg->addr != GM_PARK_ASSIST_CMD)) {
+      (msg->addr != GM_PARK_ASSIST_DIAG_ADDR) && (msg->addr != GM_PARK_ASSIST_CMD) &&
+      (msg->addr != GM_PARK_LKA_CMD)) {
     tx = false;
   }
 
@@ -144,6 +170,10 @@ static bool elm327_tx_hook(const CANPacket_t *msg) {
     if (!allowed) {
       tx = false;
     }
+  }
+
+  if ((msg->addr == GM_PARK_LKA_CMD) && !gm_park_lka_idle_frame(msg)) {
+    tx = false;
   }
 
   if ((msg->addr == GM_PARK_ASSIST_CMD) && !gm_park_assist_cmd_allowed(msg)) {
